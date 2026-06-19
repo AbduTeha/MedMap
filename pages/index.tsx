@@ -1,12 +1,11 @@
 import Head from 'next/head'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import dynamic from 'next/dynamic'
-import { Search, MapPin, Clock, Phone, Navigation, CheckCircle, AlertCircle, XCircle, ChevronDown, Pill, Menu, X } from 'lucide-react'
-import toast from 'react-hot-toast'
+import { Search, MapPin, Clock, Phone, Navigation, CheckCircle, AlertCircle, XCircle, Pill, X, Sparkles, ShieldCheck } from 'lucide-react'
 import { MEDICINES, PHARMACIES, generateInventory, calcDistance, CITY_CENTER, type Medicine, type Pharmacy, type InventoryItem, type StockStatus } from '../lib/data'
 import clsx from 'clsx'
 
-const MapView = dynamic(() => import('../components/MapView'), { ssr: false, loading: () => <div className="flex-1 bg-gray-100 animate-pulse" /> })
+const MapView = dynamic(() => import('../components/MapView'), { ssr: false, loading: () => <div className="flex-1 bg-[#dcebe5] animate-pulse" /> })
 
 type FilterType = 'all' | 'available' | 'low' | 'out'
 
@@ -16,10 +15,12 @@ interface PharmacyResult extends Pharmacy {
 }
 
 const STATUS_CONFIG: Record<StockStatus, { label: string; color: string; bg: string; icon: React.ComponentType<any> }> = {
-  available: { label: 'Available',    color: 'text-emerald-700', bg: 'bg-emerald-50',  icon: CheckCircle },
-  low:       { label: 'Low Stock',    color: 'text-amber-700',   bg: 'bg-amber-50',    icon: AlertCircle },
-  out:       { label: 'Out of Stock', color: 'text-red-700',     bg: 'bg-red-50',      icon: XCircle },
+  available: { label: 'Available', color: 'text-emerald-700', bg: 'bg-emerald-50', icon: CheckCircle },
+  low: { label: 'Low stock', color: 'text-amber-700', bg: 'bg-amber-50', icon: AlertCircle },
+  out: { label: 'Out of stock', color: 'text-red-700', bg: 'bg-red-50', icon: XCircle },
 }
+
+const QUICK_PICKS = ['Amoxicillin', 'Paracetamol', 'Metformin', 'Insulin', 'Ibuprofen', 'Omeprazole']
 
 export default function Home() {
   const [query, setQuery] = useState('')
@@ -30,12 +31,15 @@ export default function Home() {
   const [filter, setFilter] = useState<FilterType>('all')
   const [selectedPharmId, setSelectedPharmId] = useState<number | null>(null)
   const [inventory] = useState(() => generateInventory())
-  const [mapCenter, setMapCenter] = useState(CITY_CENTER)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Autocomplete
   useEffect(() => {
-    if (query.length < 2) { setSuggestions([]); setShowAC(false); return }
+    if (query.length < 2) {
+      setSuggestions([])
+      setShowAC(false)
+      return
+    }
+
     const q = query.toLowerCase()
     const matches = MEDICINES.filter(m => m.name.toLowerCase().includes(q) || m.generic.toLowerCase().includes(q)).slice(0, 7)
     setSuggestions(matches)
@@ -48,6 +52,7 @@ export default function Home() {
     setShowAC(false)
     setFilter('all')
     setSelectedPharmId(null)
+
     const pharmResults: PharmacyResult[] = PHARMACIES
       .filter(p => p.status === 'active')
       .map(p => ({
@@ -56,28 +61,26 @@ export default function Home() {
         distance: calcDistance(CITY_CENTER.lat, CITY_CENTER.lng, p.lat, p.lng),
       }))
       .sort((a, b) => a.distance - b.distance)
+
     setResults(pharmResults)
   }, [inventory])
 
-  const quickSearch = (name: string) => {
-    const med = MEDICINES.find(m => m.generic === name || m.name.includes(name))
-    if (med) doSearch(med)
-  }
-
   const clearSearch = () => {
-    setQuery(''); setSelectedMed(null); setResults([]); setShowAC(false); setSelectedPharmId(null)
+    setQuery('')
+    setSelectedMed(null)
+    setResults([])
+    setShowAC(false)
+    setSelectedPharmId(null)
+    inputRef.current?.focus()
   }
 
-  const filteredResults = results.filter(r => {
-    if (filter === 'all') return true
-    return r.inv.status === filter
-  })
-
+  const filteredResults = results.filter(r => (filter === 'all' ? true : r.inv.status === filter))
   const availableCount = results.filter(r => r.inv.status === 'available').length
 
   const isOpen = (hours: string) => {
     if (hours === '24 hours') return true
-    const now = new Date(); const h = now.getHours()
+    const now = new Date()
+    const h = now.getHours()
     const m = hours.match(/(\d+)am.*?(\d+)pm/)
     if (!m) return true
     return h >= parseInt(m[1]) && h < (parseInt(m[2]) + 12)
@@ -85,204 +88,248 @@ export default function Home() {
 
   return (
     <>
-      <Head><title>MedMap — Find Medicines in Addis Ababa</title></Head>
-      <div className="h-screen flex flex-col overflow-hidden">
+      <Head>
+        <title>MedMap - Find Medicines in Addis Ababa</title>
+      </Head>
 
-        {/* TOPBAR */}
-        <header className="bg-white border-b border-gray-200 px-4 h-[60px] flex items-center gap-3 flex-shrink-0 z-50">
-          <a href="/" className="flex items-center gap-2 flex-shrink-0">
-            <div className="w-8 h-8 bg-brand rounded-lg flex items-center justify-center">
-              <Pill size={16} className="text-white" />
+      <div className="min-h-screen flex flex-col overflow-hidden">
+        <header className="px-4 lg:px-6 h-[72px] flex items-center gap-4 flex-shrink-0 z-50 border-b border-white/60 bg-[var(--surface)] backdrop-blur-xl shadow-[0_12px_40px_rgba(15,23,42,0.06)]">
+          <a href="/" className="flex items-center gap-3 flex-shrink-0">
+            <div className="w-10 h-10 rounded-2xl bg-[linear-gradient(135deg,var(--brand),var(--brand-mid))] flex items-center justify-center shadow-lg shadow-emerald-900/10">
+              <Pill size={18} className="text-white" />
             </div>
-            <span className="font-display font-bold text-lg text-brand hidden sm:block">MedMap</span>
+            <div className="hidden sm:block">
+              <div className="font-display font-extrabold text-lg tracking-tight text-slate-900">MedMap</div>
+              <div className="text-[11px] text-slate-500">Live medicine availability</div>
+            </div>
           </a>
 
-          {/* Search */}
-          <div className="flex-1 max-w-xl relative">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              ref={inputRef}
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && suggestions[0]) doSearch(suggestions[0]) }}
-              onFocus={() => suggestions.length > 0 && setShowAC(true)}
-              placeholder="Search medicine (e.g. Amoxicillin, Paracetamol...)"
-              className="w-full h-10 pl-9 pr-9 border border-gray-200 rounded-xl text-sm bg-gray-50 focus:bg-white focus:border-brand focus:outline-none transition-colors"
-            />
-            {query && (
-              <button onClick={clearSearch} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                <X size={14} />
-              </button>
-            )}
-            {/* Autocomplete */}
+          <div className="flex-1 max-w-2xl relative">
+            <div className="relative">
+              <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                ref={inputRef}
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && suggestions[0]) doSearch(suggestions[0]) }}
+                onFocus={() => suggestions.length > 0 && setShowAC(true)}
+                placeholder="Search a medicine, brand name, or generic"
+                className="w-full h-12 pl-11 pr-10 rounded-2xl border border-slate-200 bg-white/85 text-sm shadow-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+              />
+              {query && (
+                <button onClick={clearSearch} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
             {showAC && (
-              <div className="absolute top-12 left-0 right-0 bg-white border border-gray-200 rounded-xl shadow-lg z-[2000] overflow-hidden">
+              <div className="absolute top-[54px] left-0 right-0 bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-slate-900/10 z-[2000] overflow-hidden">
                 {suggestions.map(m => (
-                  <button key={m.id} onClick={() => doSearch(m)} className="w-full px-4 py-2.5 flex items-center gap-3 hover:bg-brand-light transition-colors text-left">
+                  <button key={m.id} onClick={() => doSearch(m)} className="w-full px-4 py-3 flex items-center gap-3 hover:bg-emerald-50 transition-colors text-left border-b border-slate-100 last:border-b-0">
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-gray-900 truncate">{m.name}</div>
-                      <div className="text-xs text-gray-500">{m.category}</div>
+                      <div className="text-sm font-semibold text-slate-900 truncate">{m.name}</div>
+                      <div className="text-xs text-slate-500">{m.category}</div>
                     </div>
-                    {m.requires_rx && <span className="text-[10px] bg-orange-50 text-orange-700 border border-orange-200 px-2 py-0.5 rounded font-medium flex-shrink-0">Rx Required</span>}
+                    {m.requires_rx && (
+                      <span className="text-[10px] bg-orange-50 text-orange-700 border border-orange-200 px-2 py-1 rounded-full font-semibold flex-shrink-0">Rx</span>
+                    )}
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2 ml-auto">
-            <a href="/pharmacy/login" className="hidden sm:flex items-center gap-1.5 h-9 px-4 rounded-xl border border-gray-200 text-sm font-medium text-gray-600 hover:border-brand hover:text-brand transition-colors">
-              Pharmacy Login
-            </a>
-            <a href="/admin/login" className="hidden sm:flex items-center gap-1.5 h-9 px-4 rounded-xl bg-brand text-white text-sm font-medium hover:bg-brand-dark transition-colors">
-              Admin
-            </a>
+          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full bg-white border border-slate-200 shadow-sm">
+              <ShieldCheck size={14} className="text-emerald-600" />
+              Verified listings
+            </span>
           </div>
         </header>
 
-        {/* MAIN */}
-        <div className="flex-1 flex overflow-hidden">
-
-          {/* SIDEBAR */}
-          <aside className="w-[340px] xl:w-[380px] flex-shrink-0 bg-white border-r border-gray-200 flex flex-col overflow-hidden">
-
-            {selectedMed ? (
-              <>
-                {/* Result header */}
-                <div className="px-4 pt-4 pb-3 border-b border-gray-100 flex-shrink-0">
-                  <div className="flex items-start justify-between gap-2 mb-3">
+        <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[420px_1fr]">
+          <aside className="min-h-0 flex flex-col bg-[rgba(255,255,255,0.72)] backdrop-blur-xl border-r border-white/70 shadow-[12px_0_40px_rgba(15,23,42,0.05)]">
+            <div className="p-5 border-b border-slate-200/70">
+              {selectedMed ? (
+                <>
+                  <div className="flex items-start justify-between gap-3">
                     <div>
-                      <h2 className="font-display font-semibold text-sm text-gray-900">{selectedMed.name}</h2>
-                      <p className="text-xs text-gray-500 mt-0.5">{selectedMed.description}</p>
+                      <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold mb-3">
+                        <Sparkles size={12} />
+                        Live results
+                      </div>
+                      <h1 className="font-display font-extrabold text-2xl text-slate-900 tracking-tight">{selectedMed.name}</h1>
+                      <p className="mt-2 text-sm text-slate-600 leading-relaxed">{selectedMed.description}</p>
                     </div>
-                    {selectedMed.requires_rx && (
-                      <span className="text-[10px] bg-orange-50 text-orange-700 border border-orange-200 px-2 py-1 rounded-lg font-semibold flex-shrink-0">Rx Required</span>
-                    )}
+                    {selectedMed.requires_rx && <span className="text-[10px] bg-orange-50 text-orange-700 border border-orange-200 px-2 py-1 rounded-full font-semibold flex-shrink-0">Rx required</span>}
                   </div>
-                  <p className="text-xs text-gray-500 mb-3">
-                    Found at <span className="font-semibold text-gray-800">{availableCount}</span> of {results.length} active pharmacies
-                  </p>
-                  {/* Filters */}
-                  <div className="flex gap-1.5 flex-wrap">
+
+                  <div className="grid grid-cols-2 gap-3 mt-5">
+                    <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Available</div>
+                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{availableCount}</div>
+                    </div>
+                    <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Total active</div>
+                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{results.length}</div>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2 flex-wrap mt-4">
                     {(['all', 'available', 'low', 'out'] as FilterType[]).map(f => (
                       <button
                         key={f}
                         onClick={() => setFilter(f)}
                         className={clsx(
-                          'h-7 px-3 rounded-lg text-xs font-medium border transition-all',
+                          'h-9 px-4 rounded-full text-xs font-semibold border transition-all',
                           filter === f
-                            ? 'border-brand bg-brand-light text-brand'
-                            : 'border-gray-200 text-gray-500 hover:border-gray-300'
+                            ? 'border-emerald-600 bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                            : 'border-slate-200 text-slate-600 bg-white hover:border-emerald-300 hover:text-emerald-700'
                         )}
                       >
-                        {f === 'all' ? 'All' : f === 'available' ? '● Available' : f === 'low' ? '● Low Stock' : '● Out of Stock'}
+                        {f === 'all' ? 'All' : STATUS_CONFIG[f].label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-4">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
+                    <MapPin size={12} />
+                    Addis Ababa coverage
+                  </div>
+                  <div>
+                    <h1 className="font-display font-extrabold text-3xl text-slate-900 tracking-tight">Find medicines near you without the clutter</h1>
+                    <p className="mt-3 text-sm text-slate-600 leading-relaxed">
+                      Search a medicine to see nearby pharmacies, stock levels, estimated prices, and directions in one calm view.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Active pharmacies</div>
+                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{PHARMACIES.filter(p => p.status === 'active').length}</div>
+                    </div>
+                    <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Medicines</div>
+                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{MEDICINES.length}</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4">
+              {selectedMed ? (
+                filteredResults.length === 0 ? (
+                  <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-6">
+                    <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center">
+                      <XCircle size={24} className="text-slate-400" />
+                    </div>
+                    <p className="mt-4 font-semibold text-slate-900">No pharmacies match this filter</p>
+                    <p className="text-sm text-slate-500 mt-1">Try switching to a different stock status.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredResults.map(p => {
+                      const sc = STATUS_CONFIG[p.inv.status]
+                      const open = isOpen(p.hours)
+
+                      return (
+                        <button
+                          key={p.id}
+                          id={`card-${p.id}`}
+                          onClick={() => setSelectedPharmId(p.id)}
+                          className={clsx(
+                            'w-full text-left rounded-3xl p-4 border transition-all bg-white/90 hover:-translate-y-0.5 hover:shadow-lg',
+                            selectedPharmId === p.id
+                              ? 'border-emerald-500 shadow-lg shadow-emerald-900/10 ring-4 ring-emerald-100'
+                              : 'border-slate-200'
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="font-display font-bold text-base text-slate-900 truncate">{p.name}</h3>
+                                {p.verified && <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700"><CheckCircle size={11} /> Verified</span>}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-1">{p.area} · {p.distance} km away</p>
+                            </div>
+                            <span className={clsx('text-[11px] font-semibold px-2.5 py-1.5 rounded-full flex-shrink-0', sc.bg, sc.color)}>
+                              {sc.label}
+                            </span>
+                          </div>
+
+                          <div className="mt-4 grid gap-2 text-xs text-slate-600">
+                            <div className="flex items-center gap-2">
+                              <Clock size={12} className="text-slate-400" />
+                              <span className={open ? 'text-emerald-600 font-medium' : 'text-red-500 font-medium'}>
+                                {open ? 'Open now' : 'Closed'}
+                              </span>
+                              <span className="text-slate-400">· {p.hours}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <MapPin size={12} className="text-slate-400" />
+                              <span className="truncate">{p.address}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-slate-900">ETB {p.inv.price}</span>
+                              <span>per unit</span>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 flex gap-2">
+                            <a
+                              href={`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={e => e.stopPropagation()}
+                              className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,var(--brand),var(--brand-mid))] text-white text-xs font-semibold shadow-sm shadow-emerald-900/10"
+                            >
+                              <Navigation size={12} /> Directions
+                            </a>
+                            <a
+                              href={`tel:${p.phone}`}
+                              onClick={e => e.stopPropagation()}
+                              className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-slate-600 text-xs font-semibold"
+                            >
+                              <Phone size={12} /> Call
+                            </a>
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              ) : (
+                <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6">
+                  <div className="w-16 h-16 rounded-[1.5rem] bg-[linear-gradient(135deg,rgba(14,122,95,0.12),rgba(31,173,134,0.18))] flex items-center justify-center">
+                    <MapPin size={28} className="text-emerald-700" />
+                  </div>
+                  <p className="mt-5 font-display font-bold text-slate-900 text-lg">Search a medicine to start</p>
+                  <p className="text-sm text-slate-500 mt-2 leading-relaxed max-w-sm">
+                    The map will highlight pharmacies that carry it and sort them by distance.
+                  </p>
+                  <div className="flex flex-wrap gap-2 justify-center mt-5">
+                    {QUICK_PICKS.map(name => (
+                      <button
+                        key={name}
+                        onClick={() => {
+                          const med = MEDICINES.find(m => m.generic === name || m.name.includes(name))
+                          if (med) doSearch(med)
+                        }}
+                        className="h-9 px-3.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50 transition-all"
+                      >
+                        {name}
                       </button>
                     ))}
                   </div>
                 </div>
-
-                {/* Pharmacy list */}
-                <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                  {filteredResults.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-40 text-center gap-2">
-                      <div className="w-10 h-10 rounded-xl bg-gray-100 flex items-center justify-center">
-                        <XCircle size={20} className="text-gray-400" />
-                      </div>
-                      <p className="text-sm text-gray-500">No pharmacies match this filter.</p>
-                    </div>
-                  ) : filteredResults.map(p => {
-                    const sc = STATUS_CONFIG[p.inv.status]
-                    const open = isOpen(p.hours)
-                    return (
-                      <div
-                        key={p.id}
-                        id={`card-${p.id}`}
-                        onClick={() => setSelectedPharmId(p.id)}
-                        className={clsx(
-                          'border rounded-xl p-3.5 cursor-pointer transition-all',
-                          selectedPharmId === p.id
-                            ? 'border-brand border-2 shadow-sm shadow-brand/10'
-                            : 'border-gray-200 hover:border-brand/50 hover:shadow-sm'
-                        )}
-                      >
-                        <div className="flex items-start justify-between gap-2 mb-2">
-                          <div>
-                            <h3 className="font-display font-semibold text-sm text-gray-900 leading-tight">{p.name}</h3>
-                            {p.verified && (
-                              <span className="text-[11px] text-brand flex items-center gap-1 mt-0.5">
-                                <CheckCircle size={10} /> Verified
-                              </span>
-                            )}
-                          </div>
-                          <span className={clsx('text-[11px] font-semibold px-2 py-1 rounded-lg flex-shrink-0', sc.bg, sc.color)}>
-                            {sc.label}
-                          </span>
-                        </div>
-                        <div className="space-y-1.5 mb-3">
-                          <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                            <MapPin size={11} />
-                            <span>{p.area}</span>
-                            <span className="font-semibold text-brand ml-1">{p.distance} km</span>
-                          </div>
-                          <div className="flex items-center gap-1.5 text-xs">
-                            <Clock size={11} className="text-gray-400" />
-                            <span className={open ? 'text-emerald-600 font-medium' : 'text-red-500 font-medium'}>
-                              {open ? 'Open now' : 'Closed'}
-                            </span>
-                            <span className="text-gray-400">· {p.hours}</span>
-                          </div>
-                          <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                            <span className="font-semibold text-gray-700">ETB {p.inv.price}</span>
-                            <span>per unit</span>
-                          </div>
-                        </div>
-                        <div className="flex gap-2">
-                          <a
-                            href={`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={e => e.stopPropagation()}
-                            className="flex-1 h-8 flex items-center justify-center gap-1.5 bg-brand text-white text-xs font-semibold rounded-lg hover:bg-brand-dark transition-colors"
-                          >
-                            <Navigation size={11} /> Directions
-                          </a>
-                          <a
-                            href={`tel:${p.phone}`}
-                            onClick={e => e.stopPropagation()}
-                            className="flex-1 h-8 flex items-center justify-center gap-1.5 border border-gray-200 text-gray-600 text-xs font-medium rounded-lg hover:border-brand hover:text-brand transition-colors"
-                          >
-                            <Phone size={11} /> {p.phone.split('-').slice(-1)[0]}
-                          </a>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </>
-            ) : (
-              /* Empty state */
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-4">
-                <div className="w-14 h-14 bg-brand-light rounded-2xl flex items-center justify-center">
-                  <MapPin size={26} className="text-brand" />
-                </div>
-                <div>
-                  <h2 className="font-display font-semibold text-gray-900 mb-1">Find medicines near you</h2>
-                  <p className="text-sm text-gray-500 leading-relaxed">Search any medicine to see which pharmacies in Addis Ababa have it in stock right now.</p>
-                </div>
-                <div className="flex flex-wrap gap-2 justify-center mt-2">
-                  {['Amoxicillin', 'Paracetamol', 'Metformin', 'Insulin', 'Ibuprofen', 'Omeprazole'].map(name => (
-                    <button key={name} onClick={() => quickSearch(name)}
-                      className="h-8 px-3 rounded-lg border border-gray-200 text-xs text-gray-600 hover:border-brand hover:text-brand hover:bg-brand-light transition-all">
-                      {name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </aside>
 
-          {/* MAP */}
-          <div className="flex-1 relative">
+          <div className="relative min-h-[420px] xl:min-h-0">
             <MapView
               pharmacies={selectedMed ? PHARMACIES.filter(p => p.status === 'active') : []}
               inventory={inventory}
@@ -295,11 +342,12 @@ export default function Home() {
               }}
               center={CITY_CENTER}
             />
+
             {!selectedMed && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="bg-white/90 backdrop-blur-sm rounded-2xl px-6 py-4 text-center shadow-lg border border-gray-100">
-                  <p className="font-display font-semibold text-gray-800 text-sm">Search a medicine to see pharmacies</p>
-                  <p className="text-xs text-gray-500 mt-1">Map shows Addis Ababa</p>
+              <div className="absolute inset-0 pointer-events-none flex items-start justify-center p-6">
+                <div className="pointer-events-none rounded-3xl border border-white/70 bg-white/80 backdrop-blur-xl shadow-xl shadow-slate-900/10 px-4 py-3 text-center">
+                  <div className="text-[11px] uppercase tracking-[0.2em] text-slate-500">Addis Ababa</div>
+                  <div className="mt-1 text-sm font-semibold text-slate-800">A cleaner map experience starts here</div>
                 </div>
               </div>
             )}
