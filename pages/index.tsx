@@ -1,358 +1,723 @@
 import Head from 'next/head'
-import { useState, useEffect, useRef, useCallback } from 'react'
 import dynamic from 'next/dynamic'
-import { Search, MapPin, Clock, Phone, Navigation, CheckCircle, AlertCircle, XCircle, Pill, X, Sparkles, ShieldCheck } from 'lucide-react'
-import { MEDICINES, PHARMACIES, generateInventory, calcDistance, CITY_CENTER, type Medicine, type Pharmacy, type InventoryItem, type StockStatus } from '../lib/data'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Search, MapPin, Clock, Phone, Navigation, CheckCircle, AlertCircle, XCircle,
+  HelpCircle, X, Loader2, LocateFixed, Info, List, Map as MapIcon, ShieldCheck, type LucideIcon
+} from 'lucide-react'
 import clsx from 'clsx'
+import Navbar from '../components/Navbar'
+import type { MapPharmacyItem } from '../components/MapView'
+import {
+  ADDIS_AREAS,
+  CITY_CENTER,
+  calcDistance,
+  formatLastUpdated,
+  isInventoryStale,
+  type DisplayStockStatus,
+  type Medicine,
+  type StockStatus,
+} from '../lib/data'
+import { isSupabaseConfigured } from '../lib/supabase'
 
-const MapView = dynamic(() => import('../components/MapView'), { ssr: false, loading: () => <div className="flex-1 bg-[#dcebe5] animate-pulse" /> })
+const MapView = dynamic(() => import('../components/MapView'), {
+  ssr: false,
+  loading: () => <div className="flex-1 h-full bg-[#dcebe5] animate-pulse" />,
+})
 
-type FilterType = 'all' | 'available' | 'low' | 'out'
+type FilterType = 'all' | DisplayStockStatus
+type SortType = 'distance' | 'price'
 
-interface PharmacyResult extends Pharmacy {
-  inv: InventoryItem
-  distance: number
+interface SearchPharmacyRow {
+  id: number
+  name: string
+  area: string
+  address: string
+  lat: number | null
+  lng: number | null
+  phone: string
+  hours: string
+  verified: boolean
+  status: string
+  inventory: {
+    id: number
+    quantity: number
+    status: StockStatus
+    price: number | null
+    last_updated: string
+  } | null
 }
 
-const STATUS_CONFIG: Record<StockStatus, { label: string; color: string; bg: string; icon: React.ComponentType<any> }> = {
-  available: { label: 'Available', color: 'text-emerald-700', bg: 'bg-emerald-50', icon: CheckCircle },
-  low: { label: 'Low stock', color: 'text-amber-700', bg: 'bg-amber-50', icon: AlertCircle },
-  out: { label: 'Out of stock', color: 'text-red-700', bg: 'bg-red-50', icon: XCircle },
+const STATUS_CONFIG: Record<
+  DisplayStockStatus,
+  { label: string; color: string; bg: string; border: string; icon: LucideIcon }
+> = {
+  available: { label: 'In Stock', color: 'text-emerald-800', bg: 'bg-emerald-50', border: 'border-emerald-200', icon: CheckCircle },
+  low: { label: 'Low Stock', color: 'text-amber-800', bg: 'bg-amber-50', border: 'border-amber-200', icon: AlertCircle },
+  out: { label: 'Out of Stock', color: 'text-red-800', bg: 'bg-red-50', border: 'border-red-200', icon: XCircle },
+  unconfirmed: { label: 'Not Confirmed', color: 'text-slate-700', bg: 'bg-slate-100', border: 'border-slate-300', icon: HelpCircle },
 }
-
-const QUICK_PICKS = ['Amoxicillin', 'Paracetamol', 'Metformin', 'Insulin', 'Ibuprofen', 'Omeprazole']
 
 export default function Home() {
   const [query, setQuery] = useState('')
   const [suggestions, setSuggestions] = useState<Medicine[]>([])
   const [showAC, setShowAC] = useState(false)
-  const [selectedMed, setSelectedMed] = useState<Medicine | null>(null)
-  const [results, setResults] = useState<PharmacyResult[]>([])
-  const [filter, setFilter] = useState<FilterType>('all')
-  const [selectedPharmId, setSelectedPharmId] = useState<number | null>(null)
-  const [inventory] = useState(() => generateInventory())
-  const inputRef = useRef<HTMLInputElement>(null)
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1)
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false)
 
+  const [quickPicks, setQuickPicks] = useState<Medicine[]>([])
+  const [platformStats, setPlatformStats] = useState({ approvedPharmacies: 0, medicinesCount: 0 })
+  const [configError, setConfigError] = useState('')
+
+  const [selectedMed, setSelectedMed] = useState<Medicine | null>(null)
+  const [rawResults, setRawResults] = useState<SearchPharmacyRow[]>([])
+  const [loadingResults, setLoadingResults] = useState(false)
+  const [searchError, setSearchError] = useState('')
+
+  const [filterStatus, setFilterStatus] = useState<FilterType>('all')
+  const [filterArea, setFilterArea] = useState('All')
+  const [sortBy, setSortBy] = useState<SortType>('distance')
+  const [selectedPharmId, setSelectedPharmId] = useState<number | null>(null)
+
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [mobileView, setMobileView] = useState<'list' | 'map'>('list')
+
+  const inputRef = useRef<HTMLInputElement>(null)
+  const acContainerRef = useRef<HTMLDivElement>(null)
+
+  // Initial catalog quick picks & stats
   useEffect(() => {
-    if (query.length < 2) {
+    let active = true
+    async function loadInit() {
+      if (!isSupabaseConfigured) {
+        setConfigError('Supabase environment variables are not configured. Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable live medicine search.')
+        return
+      }
+      try {
+        const res = await fetch('/api/search')
+        const data = await res.json()
+        if (!active) return
+        if (!res.ok) {
+          setConfigError(data.error || 'Unable to connect to medicine database.')
+          return
+        }
+        setQuickPicks(data.quickPicks || [])
+        setPlatformStats(data.stats || { approvedPharmacies: 0, medicinesCount: 0 })
+      } catch {
+        if (active) setConfigError('Network error while connecting to MedMap database.')
+      }
+    }
+    loadInit()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  // Debounced medicine autocomplete
+  useEffect(() => {
+    const cleaned = query.trim().replace(/\s+/g, ' ')
+    if (cleaned.length < 2 || (selectedMed && cleaned === selectedMed.name)) {
       setSuggestions([])
       setShowAC(false)
+      setActiveSuggestionIdx(-1)
       return
     }
 
-    const q = query.toLowerCase()
-    const matches = MEDICINES.filter(m => m.name.toLowerCase().includes(q) || m.generic.toLowerCase().includes(q)).slice(0, 7)
-    setSuggestions(matches)
-    setShowAC(matches.length > 0)
-  }, [query])
+    const timer = setTimeout(async () => {
+      setLoadingSuggestions(true)
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(cleaned)}`)
+        const data = await res.json()
+        if (res.ok) {
+          setSuggestions(data.medicines || [])
+          setShowAC((data.medicines || []).length > 0)
+          setActiveSuggestionIdx(-1)
+        }
+      } catch {
+        // Silent autocomplete fallback
+      } finally {
+        setLoadingSuggestions(false)
+      }
+    }, 220)
 
-  const doSearch = useCallback((med: Medicine) => {
+    return () => clearTimeout(timer)
+  }, [query, selectedMed])
+
+  // Close autocomplete on outside click
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (acContainerRef.current && !acContainerRef.current.contains(e.target as Node)) {
+        setShowAC(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [])
+
+  const doSearch = useCallback(async (med: Medicine) => {
     setSelectedMed(med)
     setQuery(med.name)
     setShowAC(false)
-    setFilter('all')
+    setFilterStatus('all')
+    setFilterArea('All')
     setSelectedPharmId(null)
+    setSearchError('')
+    setLoadingResults(true)
 
-    const pharmResults: PharmacyResult[] = PHARMACIES
-      .filter(p => p.status === 'active')
-      .map(p => ({
-        ...p,
-        inv: inventory[p.id][med.id],
-        distance: calcDistance(CITY_CENTER.lat, CITY_CENTER.lng, p.lat, p.lng),
-      }))
-      .sort((a, b) => a.distance - b.distance)
-
-    setResults(pharmResults)
-  }, [inventory])
+    try {
+      const res = await fetch(`/api/search?medicineId=${med.id}`)
+      const data = await res.json()
+      if (!res.ok) {
+        setSearchError(data.error || 'Could not load pharmacy availability.')
+        setRawResults([])
+        setLoadingResults(false)
+        return
+      }
+      setRawResults(data.results || [])
+    } catch {
+      setSearchError('Network error while checking pharmacy inventory. Please retry.')
+      setRawResults([])
+    } finally {
+      setLoadingResults(false)
+    }
+  }, [])
 
   const clearSearch = () => {
     setQuery('')
     setSelectedMed(null)
-    setResults([])
+    setRawResults([])
+    setSuggestions([])
     setShowAC(false)
     setSelectedPharmId(null)
+    setSearchError('')
     inputRef.current?.focus()
   }
 
-  const filteredResults = results.filter(r => (filter === 'all' ? true : r.inv.status === filter))
-  const availableCount = results.filter(r => r.inv.status === 'available').length
+  const requestUserLocation = () => {
+    if (!navigator.geolocation) return
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+        setLocating(false)
+      },
+      () => {
+        setLocating(false)
+      }
+    )
+  }
 
-  const isOpen = (hours: string) => {
-    if (hours === '24 hours') return true
-    const now = new Date()
-    const h = now.getHours()
-    const m = hours.match(/(\d+)am.*?(\d+)pm/)
-    if (!m) return true
-    return h >= parseInt(m[1]) && h < (parseInt(m[2]) + 12)
+  const refOrigin = userCoords || CITY_CENTER
+
+  const mappedResults: (MapPharmacyItem & { stale: boolean })[] = useMemo(() => {
+    return rawResults.map(ph => {
+      const inv = ph.inventory
+      const stale = !inv || isInventoryStale(inv.last_updated)
+      const displayStatus: DisplayStockStatus = !inv
+        ? 'unconfirmed'
+        : stale && inv.status !== 'out'
+          ? 'unconfirmed'
+          : inv.status
+
+      const distance =
+        ph.lat !== null && ph.lng !== null
+          ? calcDistance(refOrigin.lat, refOrigin.lng, ph.lat, ph.lng)
+          : null
+
+      return {
+        id: ph.id,
+        name: ph.name,
+        area: ph.area,
+        address: ph.address,
+        phone: ph.phone,
+        hours: ph.hours,
+        lat: ph.lat,
+        lng: ph.lng,
+        verified: ph.verified,
+        displayStatus,
+        quantity: inv ? inv.quantity : null,
+        price: inv ? inv.price : null,
+        lastUpdated: inv ? inv.last_updated : null,
+        distance,
+        stale,
+      }
+    })
+  }, [rawResults, refOrigin.lat, refOrigin.lng])
+
+  const filteredResults = useMemo(() => {
+    return mappedResults
+      .filter(r => (filterStatus === 'all' ? true : r.displayStatus === filterStatus))
+      .filter(r => (filterArea === 'All' ? true : r.area === filterArea))
+      .sort((a, b) => {
+        if (sortBy === 'price') {
+          const pa = a.price ?? Number.MAX_SAFE_INTEGER
+          const pb = b.price ?? Number.MAX_SAFE_INTEGER
+          if (pa !== pb) return pa - pb
+        }
+        const da = a.distance ?? Number.MAX_SAFE_INTEGER
+        const db = b.distance ?? Number.MAX_SAFE_INTEGER
+        return da - db
+      })
+  }, [mappedResults, filterStatus, filterArea, sortBy])
+
+  const counts = useMemo(
+    () => ({
+      available: mappedResults.filter(r => r.displayStatus === 'available').length,
+      low: mappedResults.filter(r => r.displayStatus === 'low').length,
+      out: mappedResults.filter(r => r.displayStatus === 'out').length,
+      unconfirmed: mappedResults.filter(r => r.displayStatus === 'unconfirmed').length,
+    }),
+    [mappedResults]
+  )
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!showAC || suggestions.length === 0) {
+      if (e.key === 'Enter' && suggestions[0]) {
+        e.preventDefault()
+        doSearch(suggestions[0])
+      }
+      return
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActiveSuggestionIdx(i => (i + 1) % suggestions.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActiveSuggestionIdx(i => (i <= 0 ? suggestions.length - 1 : i - 1))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      const chosen = suggestions[activeSuggestionIdx >= 0 ? activeSuggestionIdx : 0]
+      if (chosen) doSearch(chosen)
+    } else if (e.key === 'Escape') {
+      setShowAC(false)
+    }
   }
 
   return (
     <>
       <Head>
-        <title>MedMap - Find Medicines in Addis Ababa</title>
+        <title>MedMap — Find Medicine Availability Near You</title>
       </Head>
 
-      <div className="min-h-screen flex flex-col overflow-hidden">
-        <header className="px-4 lg:px-6 h-[72px] flex items-center gap-4 flex-shrink-0 z-50 border-b border-white/60 bg-[var(--surface)] backdrop-blur-xl shadow-[0_12px_40px_rgba(15,23,42,0.06)]">
-          <a href="/" className="flex items-center gap-3 flex-shrink-0">
-            <div className="w-10 h-10 rounded-2xl bg-[linear-gradient(135deg,var(--brand),var(--brand-mid))] flex items-center justify-center shadow-lg shadow-emerald-900/10">
-              <Pill size={18} className="text-white" />
-            </div>
-            <div className="hidden sm:block">
-              <div className="font-display font-extrabold text-lg tracking-tight text-slate-900">MedMap</div>
-              <div className="text-[11px] text-slate-500">Live medicine availability</div>
-            </div>
-          </a>
+      <div className="min-h-screen flex flex-col">
+        <Navbar subtitle="Medicine availability finder" />
 
-          <div className="flex-1 max-w-2xl relative">
-            <div className="relative">
-              <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+        {/* SEARCH BAR SUBHEADER */}
+        <section aria-label="Medicine search" className="bg-white/95 border-b border-slate-200 px-4 lg:px-6 py-3 sticky top-16 z-40 backdrop-blur-md">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div ref={acContainerRef} className="relative flex-1 max-w-2xl">
+              <label htmlFor="medicine-search-input" className="sr-only">
+                Search medicine by brand or generic name
+              </label>
+              <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
               <input
                 ref={inputRef}
+                id="medicine-search-input"
+                role="combobox"
+                aria-expanded={showAC}
+                aria-controls="medicine-autocomplete-list"
+                aria-autocomplete="list"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && suggestions[0]) doSearch(suggestions[0]) }}
+                onKeyDown={handleInputKeyDown}
                 onFocus={() => suggestions.length > 0 && setShowAC(true)}
-                placeholder="Search a medicine, brand name, or generic"
-                className="w-full h-12 pl-11 pr-10 rounded-2xl border border-slate-200 bg-white/85 text-sm shadow-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+                placeholder="Search by brand or generic name (e.g. Amoxicillin, Paracetamol)..."
+                className="w-full h-11 pl-11 pr-10 rounded-2xl border border-slate-300 bg-white text-sm shadow-sm outline-none transition focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
               />
-              {query && (
-                <button onClick={clearSearch} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
-                  <X size={15} />
-                </button>
+              {loadingSuggestions ? (
+                <Loader2 size={15} className="animate-spin absolute right-3.5 top-1/2 -translate-y-1/2 text-emerald-700" />
+              ) : (
+                query && (
+                  <button
+                    type="button"
+                    onClick={clearSearch}
+                    aria-label="Clear medicine search"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                  >
+                    <X size={15} />
+                  </button>
+                )
+              )}
+
+              {showAC && (
+                <ul
+                  id="medicine-autocomplete-list"
+                  role="listbox"
+                  className="absolute top-[50px] left-0 right-0 bg-white border border-slate-200 rounded-2xl shadow-2xl z-[2000] overflow-hidden"
+                >
+                  {suggestions.map((m, idx) => (
+                    <li key={m.id} role="option" aria-selected={idx === activeSuggestionIdx}>
+                      <button
+                        type="button"
+                        onClick={() => doSearch(m)}
+                        className={clsx(
+                          'w-full px-4 py-3 flex items-center gap-3 text-left border-b border-slate-100 last:border-b-0 transition-colors',
+                          idx === activeSuggestionIdx ? 'bg-emerald-50' : 'hover:bg-slate-50'
+                        )}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-semibold text-slate-900 truncate">{m.name}</div>
+                          <div className="text-xs text-slate-500">
+                            {m.generic} · {[m.dosage_form, m.strength].filter(Boolean).join(' · ')} · {m.category}
+                          </div>
+                        </div>
+                        {m.requires_rx && (
+                          <span className="text-[10px] bg-orange-50 text-orange-800 border border-orange-200 px-2 py-0.5 rounded-full font-semibold flex-shrink-0">
+                            Rx Required
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
 
-            {showAC && (
-              <div className="absolute top-[54px] left-0 right-0 bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-slate-900/10 z-[2000] overflow-hidden">
-                {suggestions.map(m => (
-                  <button key={m.id} onClick={() => doSearch(m)} className="w-full px-4 py-3 flex items-center gap-3 hover:bg-emerald-50 transition-colors text-left border-b border-slate-100 last:border-b-0">
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 truncate">{m.name}</div>
-                      <div className="text-xs text-slate-500">{m.category}</div>
-                    </div>
-                    {m.requires_rx && (
-                      <span className="text-[10px] bg-orange-50 text-orange-700 border border-orange-200 px-2 py-1 rounded-full font-semibold flex-shrink-0">Rx</span>
-                    )}
-                  </button>
-                ))}
+            <div className="flex items-center justify-between sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={requestUserLocation}
+                disabled={locating}
+                className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+              >
+                {locating ? <Loader2 size={14} className="animate-spin" /> : <LocateFixed size={14} className="text-emerald-700" />}
+                {userCoords ? 'Using your location' : 'Use my location'}
+              </button>
+
+              <div className="xl:hidden inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMobileView('list')}
+                  className={clsx(
+                    'h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1',
+                    mobileView === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                  )}
+                >
+                  <List size={13} /> List
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileView('map')}
+                  className={clsx(
+                    'h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1',
+                    mobileView === 'map' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                  )}
+                >
+                  <MapIcon size={13} /> Map
+                </button>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {configError && (
+          <div role="alert" className="bg-amber-50 border-b border-amber-200 px-4 lg:px-6 py-3 text-xs sm:text-sm text-amber-900 flex items-center gap-2">
+            <AlertCircle size={16} className="flex-shrink-0" />
+            <span>{configError}</span>
+          </div>
+        )}
+
+        <main id="main-content" className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[460px_1fr]">
+          {/* SIDEBAR RESULTS */}
+          <aside
+            aria-label="Search results"
+            className={clsx(
+              'min-h-0 flex-col bg-white/80 backdrop-blur-xl border-r border-slate-200',
+              mobileView === 'map' ? 'hidden xl:flex' : 'flex'
             )}
-          </div>
-
-          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500">
-            <span className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full bg-white border border-slate-200 shadow-sm">
-              <ShieldCheck size={14} className="text-emerald-600" />
-              Verified listings
-            </span>
-          </div>
-        </header>
-
-        <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[420px_1fr]">
-          <aside className="min-h-0 flex flex-col bg-[rgba(255,255,255,0.72)] backdrop-blur-xl border-r border-white/70 shadow-[12px_0_40px_rgba(15,23,42,0.05)]">
-            <div className="p-5 border-b border-slate-200/70">
+          >
+            <div className="p-5 border-b border-slate-200 space-y-4">
               {selectedMed ? (
                 <>
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold mb-3">
-                        <Sparkles size={12} />
-                        Live results
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold mb-2">
+                        <ShieldCheck size={12} /> Verified pharmacy listings
                       </div>
-                      <h1 className="font-display font-extrabold text-2xl text-slate-900 tracking-tight">{selectedMed.name}</h1>
-                      <p className="mt-2 text-sm text-slate-600 leading-relaxed">{selectedMed.description}</p>
+                      <h1 className="font-display font-extrabold text-2xl text-slate-900 tracking-tight">
+                        {selectedMed.name}
+                      </h1>
+                      <p className="text-xs font-medium text-slate-600 mt-1">
+                        Generic: <strong className="text-slate-800">{selectedMed.generic}</strong>
+                        {selectedMed.strength && <> · Strength: <strong className="text-slate-800">{selectedMed.strength}</strong></>}
+                        {selectedMed.dosage_form && <> · Form: <strong className="text-slate-800">{selectedMed.dosage_form}</strong></>}
+                      </p>
+                      {selectedMed.description && (
+                        <p className="mt-2 text-sm text-slate-600 leading-relaxed">{selectedMed.description}</p>
+                      )}
                     </div>
-                    {selectedMed.requires_rx && <span className="text-[10px] bg-orange-50 text-orange-700 border border-orange-200 px-2 py-1 rounded-full font-semibold flex-shrink-0">Rx required</span>}
+                    {selectedMed.requires_rx && (
+                      <span className="text-[11px] bg-orange-50 text-orange-800 border border-orange-200 px-2.5 py-1 rounded-full font-semibold flex-shrink-0">
+                        Rx Required
+                      </span>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 mt-5">
-                    <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
-                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Available</div>
-                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{availableCount}</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5">
+                      <div className="text-[11px] font-medium text-emerald-800">In Stock</div>
+                      <div className="text-xl font-extrabold text-emerald-900">{counts.available}</div>
                     </div>
-                    <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
-                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Total active</div>
-                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{results.length}</div>
+                    <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5">
+                      <div className="text-[11px] font-medium text-amber-800">Low Stock</div>
+                      <div className="text-xl font-extrabold text-amber-900">{counts.low}</div>
+                    </div>
+                    <div className="rounded-xl bg-slate-100 border border-slate-200 p-2.5">
+                      <div className="text-[11px] font-medium text-slate-700">Total Verified</div>
+                      <div className="text-xl font-extrabold text-slate-900">{mappedResults.length}</div>
                     </div>
                   </div>
 
-                  <div className="flex gap-2 flex-wrap mt-4">
-                    {(['all', 'available', 'low', 'out'] as FilterType[]).map(f => (
-                      <button
-                        key={f}
-                        onClick={() => setFilter(f)}
-                        className={clsx(
-                          'h-9 px-4 rounded-full text-xs font-semibold border transition-all',
-                          filter === f
-                            ? 'border-emerald-600 bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
-                            : 'border-slate-200 text-slate-600 bg-white hover:border-emerald-300 hover:text-emerald-700'
-                        )}
+                  <div className="space-y-2">
+                    <div className="flex gap-1.5 flex-wrap" role="group" aria-label="Filter by availability status">
+                      {(['all', 'available', 'low', 'out', 'unconfirmed'] as FilterType[]).map(f => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setFilterStatus(f)}
+                          className={clsx(
+                            'h-8 px-3 rounded-full text-xs font-semibold border transition-all',
+                            filterStatus === f
+                              ? 'border-emerald-700 bg-emerald-700 text-white shadow-sm'
+                              : 'border-slate-200 text-slate-700 bg-white hover:border-emerald-400'
+                          )}
+                        >
+                          {f === 'all' ? 'All' : STATUS_CONFIG[f].label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        aria-label="Filter by area"
+                        value={filterArea}
+                        onChange={e => setFilterArea(e.target.value)}
+                        className="h-9 px-2.5 border border-slate-200 rounded-xl text-xs bg-white text-slate-700"
                       >
-                        {f === 'all' ? 'All' : STATUS_CONFIG[f].label}
-                      </button>
-                    ))}
+                        <option value="All">All Areas</option>
+                        {ADDIS_AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+                      </select>
+                      <select
+                        aria-label="Sort results"
+                        value={sortBy}
+                        onChange={e => setSortBy(e.target.value as SortType)}
+                        className="h-9 px-2.5 border border-slate-200 rounded-xl text-xs bg-white text-slate-700"
+                      >
+                        <option value="distance">Sort: Nearest {userCoords ? '(GPS)' : '(City center)'}</option>
+                        <option value="price">Sort: Lowest Price</option>
+                      </select>
+                    </div>
                   </div>
                 </>
               ) : (
                 <div className="space-y-4">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
-                    <MapPin size={12} />
-                    Addis Ababa coverage
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                    <MapPin size={12} /> Verified Pharmacy Network
                   </div>
                   <div>
-                    <h1 className="font-display font-extrabold text-3xl text-slate-900 tracking-tight">Find medicines near you without the clutter</h1>
-                    <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-                      Search a medicine to see nearby pharmacies, stock levels, estimated prices, and directions in one calm view.
+                    <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-900 tracking-tight">
+                      Check medicine availability before you travel
+                    </h1>
+                    <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                      Search by brand or generic name to see verified pharmacies, reported stock levels, prices, and update times.
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
-                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Active pharmacies</div>
-                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{PHARMACIES.filter(p => p.status === 'active').length}</div>
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Approved pharmacies</div>
+                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{platformStats.approvedPharmacies}</div>
                     </div>
                     <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
-                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Medicines</div>
-                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{MEDICINES.length}</div>
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Catalog medicines</div>
+                      <div className="mt-1 text-2xl font-extrabold text-slate-900">{platformStats.medicinesCount}</div>
                     </div>
                   </div>
                 </div>
               )}
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-[11px] text-slate-600 flex items-start gap-2">
+                <Info size={14} className="text-slate-500 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  MedMap reports pharmacy stock availability only and does not provide medical advice, diagnosis, or drug substitutions.
+                </span>
+              </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-4">
-              {selectedMed ? (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4" aria-live="polite">
+              {loadingResults ? (
+                <div className="py-16 flex flex-col items-center justify-center text-slate-500 gap-2">
+                  <Loader2 size={24} className="animate-spin text-emerald-700" />
+                  <span className="text-sm font-medium">Checking verified pharmacy inventories...</span>
+                </div>
+              ) : searchError ? (
+                <div role="alert" className="p-5 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-sm text-center space-y-3">
+                  <p>{searchError}</p>
+                  {selectedMed && (
+                    <button type="button" onClick={() => doSearch(selectedMed)} className="px-4 py-2 rounded-xl bg-red-100 font-semibold text-xs">
+                      Try Again
+                    </button>
+                  )}
+                </div>
+              ) : selectedMed ? (
                 filteredResults.length === 0 ? (
-                  <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-6">
-                    <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center">
-                      <XCircle size={24} className="text-slate-400" />
-                    </div>
-                    <p className="mt-4 font-semibold text-slate-900">No pharmacies match this filter</p>
-                    <p className="text-sm text-slate-500 mt-1">Try switching to a different stock status.</p>
+                  <div className="py-12 flex flex-col items-center justify-center text-center px-6">
+                    <XCircle size={28} className="text-slate-400" />
+                    <p className="mt-3 font-semibold text-slate-900">No pharmacies match these filters</p>
+                    <p className="text-sm text-slate-500 mt-1">Try changing the availability filter or area selection.</p>
                   </div>
                 ) : (
                   <div className="space-y-3">
                     {filteredResults.map(p => {
-                      const sc = STATUS_CONFIG[p.inv.status]
-                      const open = isOpen(p.hours)
-
+                      const sc = STATUS_CONFIG[p.displayStatus]
+                      const StatusIcon = sc.icon
                       return (
-                        <button
+                        <article
                           key={p.id}
                           id={`card-${p.id}`}
-                          onClick={() => setSelectedPharmId(p.id)}
                           className={clsx(
-                            'w-full text-left rounded-3xl p-4 border transition-all bg-white/90 hover:-translate-y-0.5 hover:shadow-lg',
+                            'rounded-2xl p-4 border transition-all bg-white',
                             selectedPharmId === p.id
-                              ? 'border-emerald-500 shadow-lg shadow-emerald-900/10 ring-4 ring-emerald-100'
-                              : 'border-slate-200'
+                              ? 'border-emerald-600 shadow-lg ring-4 ring-emerald-100'
+                              : 'border-slate-200 hover:border-slate-300'
                           )}
                         >
                           <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPharmId(p.id)}
+                              className="text-left min-w-0 flex-1 focus:outline-none focus-visible:underline"
+                            >
                               <div className="flex items-center gap-2 flex-wrap">
-                                <h3 className="font-display font-bold text-base text-slate-900 truncate">{p.name}</h3>
-                                {p.verified && <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700"><CheckCircle size={11} /> Verified</span>}
+                                <h2 className="font-display font-bold text-base text-slate-900">{p.name}</h2>
+                                {p.verified && (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                                    <CheckCircle size={11} aria-hidden="true" /> Verified
+                                  </span>
+                                )}
                               </div>
-                              <p className="text-xs text-slate-500 mt-1">{p.area} · {p.distance} km away</p>
-                            </div>
-                            <span className={clsx('text-[11px] font-semibold px-2.5 py-1.5 rounded-full flex-shrink-0', sc.bg, sc.color)}>
+                              <p className="text-xs text-slate-600 mt-0.5">
+                                {p.area}
+                                {p.distance !== null ? ` · ${p.distance} km away` : ''}
+                              </p>
+                            </button>
+
+                            <span className={clsx('inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border flex-shrink-0', sc.bg, sc.color, sc.border)}>
+                              <StatusIcon size={12} aria-hidden="true" />
                               {sc.label}
                             </span>
                           </div>
 
-                          <div className="mt-4 grid gap-2 text-xs text-slate-600">
+                          <div className="mt-3 grid gap-1.5 text-xs text-slate-600">
                             <div className="flex items-center gap-2">
-                              <Clock size={12} className="text-slate-400" />
-                              <span className={open ? 'text-emerald-600 font-medium' : 'text-red-500 font-medium'}>
-                                {open ? 'Open now' : 'Closed'}
+                              <MapPin size={12} className="text-slate-400 flex-shrink-0" aria-hidden="true" />
+                              <span>{p.address}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Clock size={12} className="text-slate-400 flex-shrink-0" aria-hidden="true" />
+                              <span>Hours: {p.hours}</span>
+                              <span>·</span>
+                              <span title={p.lastUpdated ? new Date(p.lastUpdated).toLocaleString() : undefined}>
+                                {p.lastUpdated
+                                  ? `Updated ${formatLastUpdated(p.lastUpdated)}${p.stale ? ' (may be outdated)' : ''}`
+                                  : 'Inventory not yet reported'}
                               </span>
-                              <span className="text-slate-400">· {p.hours}</span>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <MapPin size={12} className="text-slate-400" />
-                              <span className="truncate">{p.address}</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-slate-900">ETB {p.inv.price}</span>
-                              <span>per unit</span>
+                            <div className="flex items-center justify-between pt-1">
+                              <span>
+                                Price:{' '}
+                                <strong className="text-slate-900">
+                                  {p.price !== null ? `ETB ${p.price}` : 'Not listed'}
+                                </strong>
+                              </span>
+                              {p.quantity !== null && p.displayStatus !== 'unconfirmed' && (
+                                <span>
+                                  Reported qty: <strong className="text-slate-900">{p.quantity}</strong>
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          <div className="mt-4 flex gap-2">
-                            <a
-                              href={`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={e => e.stopPropagation()}
-                              className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,var(--brand),var(--brand-mid))] text-white text-xs font-semibold shadow-sm shadow-emerald-900/10"
-                            >
-                              <Navigation size={12} /> Directions
-                            </a>
+                          <div className="mt-3 flex gap-2">
+                            {p.lat !== null && p.lng !== null && (
+                              <a
+                                href={`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                              >
+                                <Navigation size={12} aria-hidden="true" /> Directions
+                              </a>
+                            )}
                             <a
                               href={`tel:${p.phone}`}
-                              onClick={e => e.stopPropagation()}
-                              className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-slate-600 text-xs font-semibold"
+                              className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
                             >
-                              <Phone size={12} /> Call
+                              <Phone size={12} aria-hidden="true" /> {p.phone}
                             </a>
                           </div>
-                        </button>
+                        </article>
                       )
                     })}
                   </div>
                 )
               ) : (
-                <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6">
-                  <div className="w-16 h-16 rounded-[1.5rem] bg-[linear-gradient(135deg,rgba(14,122,95,0.12),rgba(31,173,134,0.18))] flex items-center justify-center">
-                    <MapPin size={28} className="text-emerald-700" />
+                <div className="py-10 flex flex-col items-center justify-center text-center px-4">
+                  <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                    <Search size={24} />
                   </div>
-                  <p className="mt-5 font-display font-bold text-slate-900 text-lg">Search a medicine to start</p>
-                  <p className="text-sm text-slate-500 mt-2 leading-relaxed max-w-sm">
-                    The map will highlight pharmacies that carry it and sort them by distance.
+                  <p className="mt-4 font-display font-bold text-slate-900 text-base">Quick medicine lookups</p>
+                  <p className="text-sm text-slate-500 mt-1 max-w-sm">
+                    Choose a common medicine below or type any brand or generic name above.
                   </p>
-                  <div className="flex flex-wrap gap-2 justify-center mt-5">
-                    {QUICK_PICKS.map(name => (
+                  <div className="flex flex-wrap gap-2 justify-center mt-4">
+                    {quickPicks.map(m => (
                       <button
-                        key={name}
-                        onClick={() => {
-                          const med = MEDICINES.find(m => m.generic === name || m.name.includes(name))
-                          if (med) doSearch(med)
-                        }}
-                        className="h-9 px-3.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50 transition-all"
+                        key={m.id}
+                        type="button"
+                        onClick={() => doSearch(m)}
+                        className="h-9 px-3.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-emerald-500 hover:text-emerald-800 hover:bg-emerald-50 transition-all"
                       >
-                        {name}
+                        {m.name}
                       </button>
                     ))}
+                    {quickPicks.length === 0 && !configError && (
+                      <p className="text-xs text-slate-400">No medicines found in the database yet.</p>
+                    )}
                   </div>
                 </div>
               )}
             </div>
           </aside>
 
-          <div className="relative min-h-[420px] xl:min-h-0">
+          {/* MAP PANEL */}
+          <div className={clsx('relative min-h-[420px] xl:min-h-0', mobileView === 'list' ? 'hidden xl:block' : 'block')}>
             <MapView
-              pharmacies={selectedMed ? PHARMACIES.filter(p => p.status === 'active') : []}
-              inventory={inventory}
+              pharmacies={selectedMed ? filteredResults : []}
               selectedMedId={selectedMed?.id ?? null}
               selectedPharmId={selectedPharmId}
               onSelectPharm={id => {
                 setSelectedPharmId(id)
-                const card = document.getElementById(`card-${id}`)
-                card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                setMobileView('list')
+                setTimeout(() => {
+                  document.getElementById(`card-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                }, 50)
               }}
-              center={CITY_CENTER}
+              center={refOrigin}
             />
 
             {!selectedMed && (
               <div className="absolute inset-0 pointer-events-none flex items-start justify-center p-6">
-                <div className="pointer-events-none rounded-3xl border border-white/70 bg-white/80 backdrop-blur-xl shadow-xl shadow-slate-900/10 px-4 py-3 text-center">
-                  <div className="text-[11px] uppercase tracking-[0.2em] text-slate-500">Addis Ababa</div>
-                  <div className="mt-1 text-sm font-semibold text-slate-800">A cleaner map experience starts here</div>
+                <div className="rounded-2xl border border-white/80 bg-white/90 backdrop-blur-xl shadow-lg px-4 py-3 text-center">
+                  <div className="text-[11px] uppercase tracking-widest text-slate-500">Addis Ababa</div>
+                  <div className="mt-0.5 text-sm font-semibold text-slate-800">
+                    Search a medicine to view verified pharmacy locations
+                  </div>
                 </div>
               </div>
             )}
           </div>
-        </div>
+        </main>
       </div>
     </>
   )

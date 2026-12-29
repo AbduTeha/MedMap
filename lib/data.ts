@@ -1,119 +1,207 @@
+export type UserRole = 'customer' | 'pharmacy' | 'admin'
 export type StockStatus = 'available' | 'low' | 'out'
+export type DisplayStockStatus = StockStatus | 'unconfirmed'
+export type PharmacyStatus = 'pending' | 'approved' | 'rejected' | 'suspended'
+export type LicenseStatus = 'pending' | 'approved' | 'rejected'
+
+export interface Profile {
+  id: string
+  email: string
+  full_name: string | null
+  phone: string | null
+  role: UserRole
+  created_at: string
+  updated_at?: string
+}
 
 export interface Medicine {
   id: number
   name: string
   generic: string
+  strength: string
+  dosage_form: string
   category: string
   requires_rx: boolean
-  description?: string
+  description?: string | null
+  created_at?: string
+  updated_at?: string
 }
 
 export interface Pharmacy {
   id: number
+  owner_user_id: string | null
   name: string
   area: string
-  lat: number
-  lng: number
+  lat: number | null
+  lng: number | null
   phone: string
   hours: string
   address: string
   verified: boolean
   license_number: string
-  status: 'active' | 'pending' | 'suspended'
+  status: PharmacyStatus
   owner_name: string
   owner_email: string
+  rejection_reason?: string | null
+  suspension_reason?: string | null
+  notes?: string | null
+  reviewed_by?: string | null
+  reviewed_at?: string | null
   created_at: string
+  updated_at?: string
+}
+
+export interface PharmacyLicense {
+  id: number
+  pharmacy_id: number
+  uploaded_by: string | null
+  storage_bucket: string
+  storage_path: string
+  file_name: string
+  mime_type: string
+  file_size: number
+  status: LicenseStatus
+  rejection_reason?: string | null
+  reviewed_by?: string | null
+  reviewed_at?: string | null
+  created_at: string
+  updated_at?: string
 }
 
 export interface InventoryItem {
+  id?: number
   pharmacy_id: number
   medicine_id: number
+  quantity: number
   status: StockStatus
-  price: number
-  updated_at: string
+  price: number | null
+  last_updated: string
+  created_at?: string
 }
 
-export const MEDICINES: Medicine[] = [
-  { id: 1, name: 'Amoxicillin 500mg', generic: 'Amoxicillin', category: 'Antibiotics', requires_rx: false, description: 'Broad-spectrum antibiotic for bacterial infections' },
-  { id: 2, name: 'Paracetamol 500mg', generic: 'Paracetamol', category: 'Analgesics', requires_rx: false, description: 'Pain reliever and fever reducer' },
-  { id: 3, name: 'Metformin 500mg', generic: 'Metformin', category: 'Antidiabetics', requires_rx: true, description: 'First-line medication for type 2 diabetes' },
-  { id: 4, name: 'Omeprazole 20mg', generic: 'Omeprazole', category: 'Gastro', requires_rx: false, description: 'Proton pump inhibitor for acid reflux' },
-  { id: 5, name: 'Insulin Glargine', generic: 'Insulin', category: 'Antidiabetics', requires_rx: true, description: 'Long-acting insulin for diabetes management' },
-  { id: 6, name: 'Ibuprofen 400mg', generic: 'Ibuprofen', category: 'Analgesics', requires_rx: false, description: 'Anti-inflammatory pain reliever' },
-  { id: 7, name: 'Ciprofloxacin 500mg', generic: 'Ciprofloxacin', category: 'Antibiotics', requires_rx: true, description: 'Fluoroquinolone antibiotic' },
-  { id: 8, name: 'Atorvastatin 20mg', generic: 'Atorvastatin', category: 'Cardiovascular', requires_rx: true, description: 'Statin for cholesterol management' },
-  { id: 9, name: 'Salbutamol Inhaler', generic: 'Salbutamol', category: 'Respiratory', requires_rx: false, description: 'Bronchodilator for asthma relief' },
-  { id: 10, name: 'Cetirizine 10mg', generic: 'Cetirizine', category: 'Antihistamines', requires_rx: false, description: 'Antihistamine for allergies' },
-  { id: 11, name: 'Azithromycin 250mg', generic: 'Azithromycin', category: 'Antibiotics', requires_rx: true, description: 'Macrolide antibiotic for bacterial infections' },
-  { id: 12, name: 'Vitamin C 1000mg', generic: 'Vitamin C', category: 'Supplements', requires_rx: false, description: 'Immune support supplement' },
-  { id: 13, name: 'Losartan 50mg', generic: 'Losartan', category: 'Cardiovascular', requires_rx: true, description: 'ARB for high blood pressure' },
-  { id: 14, name: 'Diclofenac 75mg', generic: 'Diclofenac', category: 'Analgesics', requires_rx: false, description: 'NSAID for pain and inflammation' },
-  { id: 15, name: 'Multivitamin', generic: 'Multivitamin', category: 'Supplements', requires_rx: false, description: 'Daily vitamin and mineral supplement' },
-  { id: 16, name: 'Prednisolone 5mg', generic: 'Prednisolone', category: 'Corticosteroids', requires_rx: true, description: 'Corticosteroid for inflammation' },
-  { id: 17, name: 'Fluconazole 150mg', generic: 'Fluconazole', category: 'Antifungals', requires_rx: false, description: 'Antifungal for yeast infections' },
-  { id: 18, name: 'Metronidazole 400mg', generic: 'Metronidazole', category: 'Antibiotics', requires_rx: true, description: 'Antibiotic for anaerobic infections' },
-  { id: 19, name: 'Amlodipine 5mg', generic: 'Amlodipine', category: 'Cardiovascular', requires_rx: true, description: 'Calcium channel blocker for hypertension' },
-  { id: 20, name: 'Zinc Sulfate 20mg', generic: 'Zinc', category: 'Supplements', requires_rx: false, description: 'Mineral supplement for immunity' },
-  { id: 21, name: 'Hydrochlorothiazide 25mg', generic: 'Hydrochlorothiazide', category: 'Cardiovascular', requires_rx: true, description: 'Diuretic used for blood pressure control' },
-  { id: 22, name: 'Aspirin 81mg', generic: 'Aspirin', category: 'Cardiovascular', requires_rx: false, description: 'Low-dose antiplatelet therapy' },
-  { id: 23, name: 'Loratadine 10mg', generic: 'Loratadine', category: 'Antihistamines', requires_rx: false, description: 'Non-drowsy allergy relief' },
-  { id: 24, name: 'Doxycycline 100mg', generic: 'Doxycycline', category: 'Antibiotics', requires_rx: true, description: 'Broad-spectrum tetracycline antibiotic' },
-  { id: 25, name: 'Oral Rehydration Salts', generic: 'ORS', category: 'Rehydration', requires_rx: false, description: 'Electrolyte replacement for dehydration' },
-  { id: 26, name: 'Vitamin D3 1000IU', generic: 'Vitamin D3', category: 'Supplements', requires_rx: false, description: 'Daily vitamin D support' },
-  { id: 27, name: 'Clarithromycin 500mg', generic: 'Clarithromycin', category: 'Antibiotics', requires_rx: true, description: 'Macrolide antibiotic' },
-  { id: 28, name: 'Famotidine 20mg', generic: 'Famotidine', category: 'Gastro', requires_rx: false, description: 'Acid reducer for reflux and ulcers' },
-]
-
-export const PHARMACIES: Pharmacy[] = [
-  { id: 1, name: 'Bole Medhanialem Pharmacy', area: 'Bole', lat: 9.0227, lng: 38.7997, phone: '+251-11-661-2233', hours: '7am-10pm', address: 'Bole Road, near Medhanialem Church', verified: true, license_number: 'EFDA-PH-2019-0041', status: 'active', owner_name: 'Tigist Alemu', owner_email: 'tigist@bolepharmacy.et', created_at: '2024-01-10' },
-  { id: 2, name: 'Kazanchis Super Pharmacy', area: 'Kazanchis', lat: 9.0180, lng: 38.7619, phone: '+251-11-550-4411', hours: '24 hours', address: 'Africa Avenue, Kazanchis', verified: true, license_number: 'EFDA-PH-2018-0089', status: 'active', owner_name: 'Dawit Bekele', owner_email: 'dawit@kazanchisrx.et', created_at: '2024-01-15' },
-  { id: 3, name: 'Piassa Central Pharmacy', area: 'Piassa', lat: 9.0338, lng: 38.7517, phone: '+251-11-111-2050', hours: '8am-9pm', address: 'Churchill Avenue, Piassa', verified: true, license_number: 'EFDA-PH-2017-0012', status: 'active', owner_name: 'Meron Tadesse', owner_email: 'meron@piassapharm.et', created_at: '2024-02-01' },
-  { id: 4, name: 'CMC Pharmacy', area: 'CMC', lat: 9.0375, lng: 38.8100, phone: '+251-11-670-0022', hours: '8am-8pm', address: 'CMC Road, near CMC Hospital', verified: true, license_number: 'EFDA-PH-2020-0133', status: 'active', owner_name: 'Samuel Girma', owner_email: 'samuel@cmcpharmacy.et', created_at: '2024-02-10' },
-  { id: 5, name: 'Gerji Pharmacy', area: 'Gerji', lat: 9.0088, lng: 38.8170, phone: '+251-11-663-1144', hours: '7am-10pm', address: 'Gerji Main Road', verified: false, license_number: 'EFDA-PH-2023-0501', status: 'pending', owner_name: 'Hiwot Haile', owner_email: 'hiwot@gerjipharm.et', created_at: '2024-05-20' },
-  { id: 6, name: 'Megenagna Pharmacy', area: 'Megenagna', lat: 9.0296, lng: 38.8012, phone: '+251-11-671-3355', hours: '8am-11pm', address: 'Megenagna Square, Ring Road', verified: true, license_number: 'EFDA-PH-2021-0277', status: 'active', owner_name: 'Abebe Worku', owner_email: 'abebe@megenagnapharm.et', created_at: '2024-03-05' },
-  { id: 7, name: 'Lebu Medical Pharmacy', area: 'Lebu', lat: 8.9751, lng: 38.7236, phone: '+251-11-472-6600', hours: '9am-8pm', address: 'Lebu Market Area', verified: true, license_number: 'EFDA-PH-2019-0098', status: 'active', owner_name: 'Yohannes Desta', owner_email: 'yohannes@lebupharma.et', created_at: '2024-01-28' },
-  { id: 8, name: 'Sarbet Wellness Pharmacy', area: 'Sarbet', lat: 8.9973, lng: 38.7616, phone: '+251-11-553-8877', hours: '8am-9pm', address: 'Sarbet Roundabout, Jimma Road', verified: false, license_number: 'EFDA-PH-2023-0589', status: 'pending', owner_name: 'Rahel Mengistu', owner_email: 'rahel@sarbet.et', created_at: '2024-06-01' },
-  { id: 9, name: 'Bole Atlas Pharmacy', area: 'Bole Atlas', lat: 9.0099, lng: 38.7902, phone: '+251-11-664-2208', hours: '8am-10pm', address: 'Bole Atlas Avenue', verified: true, license_number: 'EFDA-PH-2022-0412', status: 'active', owner_name: 'Selam Tesfaye', owner_email: 'selam@boleatlas.et', created_at: '2024-04-11' },
-  { id: 10, name: 'Arat Kilo Health Pharmacy', area: 'Arat Kilo', lat: 9.0389, lng: 38.7462, phone: '+251-11-123-7788', hours: '7am-9pm', address: 'Arat Kilo Square', verified: true, license_number: 'EFDA-PH-2020-0781', status: 'active', owner_name: 'Fitsum Kebede', owner_email: 'fitsum@aratkilohealth.et', created_at: '2024-03-18' },
-  { id: 11, name: 'Mekanisa Care Pharmacy', area: 'Mekanisa', lat: 8.9895, lng: 38.7558, phone: '+251-11-478-5566', hours: '8am-8pm', address: 'Mekanisa Main Street', verified: true, license_number: 'EFDA-PH-2021-0910', status: 'active', owner_name: 'Natsnet Fikadu', owner_email: 'natsnet@mekanisacare.et', created_at: '2024-02-22' },
-  { id: 12, name: 'CMC Express Pharmacy', area: 'CMC', lat: 9.0431, lng: 38.8188, phone: '+251-11-671-9088', hours: '24 hours', address: 'Next to CMC Mall', verified: true, license_number: 'EFDA-PH-2022-0660', status: 'active', owner_name: 'Henok Assefa', owner_email: 'henok@cmcexpress.et', created_at: '2024-05-02' },
-]
-
-function seededRandom(seed: number): number {
-  const x = Math.sin(seed) * 10000
-  return x - Math.floor(x)
+export interface AdminAuditLog {
+  id: number
+  admin_id: string | null
+  admin_email: string | null
+  action: string
+  target_type: string
+  target_id: string
+  details: Record<string, unknown>
+  created_at: string
 }
 
-export function generateInventory(): Record<number, Record<number, InventoryItem>> {
-  const inv: Record<number, Record<number, InventoryItem>> = {}
-  PHARMACIES.forEach(p => {
-    inv[p.id] = {}
-    MEDICINES.forEach(m => {
-      const r = seededRandom(p.id * 100 + m.id)
-      const status: StockStatus = r < 0.55 ? 'available' : r < 0.78 ? 'low' : 'out'
-      const basePrice = m.category === 'Supplements' ? 80 : m.requires_rx ? 320 : 120
-      const price = Math.round(basePrice * (0.8 + seededRandom(p.id * m.id) * 0.6))
-      inv[p.id][m.id] = {
-        pharmacy_id: p.id,
-        medicine_id: m.id,
-        status,
-        price,
-        updated_at: new Date().toISOString(),
-      }
-    })
-  })
-  return inv
+export const ADDIS_AREAS = [
+  'Bole',
+  'Bole Atlas',
+  'Kazanchis',
+  'Piassa',
+  'CMC',
+  'Gerji',
+  'Megenagna',
+  'Lebu',
+  'Sarbet',
+  'Arat Kilo',
+  'Mekanisa',
+  'Lideta',
+  'Kolfe',
+  'Yeka',
+  'Akaki',
+  'Nifas Silk',
+  'Kirkos',
+  'Arada',
+  'Addis Ketema',
+  '4 Kilo',
+  '6 Kilo',
+  'Ayat',
+] as const
+
+export const AREA_COORDINATES: Record<string, { lat: number; lng: number }> = {
+  Bole: { lat: 9.0192, lng: 38.7955 },
+  'Bole Atlas': { lat: 9.0099, lng: 38.7902 },
+  Kazanchis: { lat: 9.018, lng: 38.7619 },
+  Piassa: { lat: 9.0338, lng: 38.7517 },
+  CMC: { lat: 9.0375, lng: 38.81 },
+  Gerji: { lat: 9.0088, lng: 38.817 },
+  Megenagna: { lat: 9.0296, lng: 38.8012 },
+  Lebu: { lat: 8.9751, lng: 38.7236 },
+  Sarbet: { lat: 8.9973, lng: 38.7616 },
+  'Arat Kilo': { lat: 9.0389, lng: 38.7462 },
+  Mekanisa: { lat: 8.9895, lng: 38.7558 },
+  Lideta: { lat: 9.0124, lng: 38.7379 },
+  Kolfe: { lat: 9.0205, lng: 38.7052 },
+  Yeka: { lat: 9.0412, lng: 38.7924 },
+  Akaki: { lat: 8.8825, lng: 38.7867 },
+  'Nifas Silk': { lat: 8.9693, lng: 38.7501 },
+  Kirkos: { lat: 9.0054, lng: 38.7568 },
+  Arada: { lat: 9.0331, lng: 38.7504 },
+  'Addis Ketema': { lat: 9.0315, lng: 38.7294 },
+  '4 Kilo': { lat: 9.0389, lng: 38.7462 },
+  '6 Kilo': { lat: 9.0468, lng: 38.7613 },
+  Ayat: { lat: 9.0235, lng: 38.8592 },
+}
+
+export const CATEGORIES = [
+  'Analgesics',
+  'Antibiotics',
+  'Antidiabetics',
+  'Antifungals',
+  'Antihistamines',
+  'Cardiovascular',
+  'Corticosteroids',
+  'Gastro',
+  'Rehydration',
+  'Respiratory',
+  'Supplements',
+  'Other',
+] as const
+
+export const DOSAGE_FORMS = [
+  'Tablet',
+  'Capsule',
+  'Syrup',
+  'Suspension',
+  'Injection',
+  'Inhaler',
+  'Drops',
+  'Cream / Ointment',
+  'Powder',
+  'Suppository',
+  'Other',
+] as const
+
+export const CITY_CENTER = { lat: 9.02, lng: 38.77 }
+
+// Inventory older than 7 days is flagged as unconfirmed for safety
+export const STALE_INVENTORY_DAYS = 7
+
+export function isInventoryStale(lastUpdated?: string | null): boolean {
+  if (!lastUpdated) return true
+  const ms = Date.now() - new Date(lastUpdated).getTime()
+  if (Number.isNaN(ms)) return true
+  return ms > STALE_INVENTORY_DAYS * 24 * 60 * 60 * 1000
+}
+
+export function formatLastUpdated(iso?: string | null): string {
+  if (!iso) return 'Not updated'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return 'Unknown'
+  const diffMs = Date.now() - date.getTime()
+  const mins = Math.floor(diffMs / 60000)
+  if (mins < 1) return 'Just now'
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days}d ago`
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
 export function calcDistance(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371
-  const dLat = (lat2 - lat1) * Math.PI / 180
-  const dLon = (lng2 - lng1) * Math.PI / 180
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2
+  const dLat = ((lat2 - lat1) * Math.PI) / 180
+  const dLon = ((lng2 - lng1) * Math.PI) / 180
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2
   return parseFloat((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1))
 }
-
-export const CITY_CENTER = { lat: 9.0200, lng: 38.7700 }
-
-export const CATEGORIES = [...new Set(MEDICINES.map(m => m.category))].sort()

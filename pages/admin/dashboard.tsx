@@ -1,627 +1,1218 @@
 import Head from 'next/head'
-import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/router'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Pill, Building2, Package, Users, CheckCircle, XCircle, Clock,
-  Search, Pencil, Trash2, Plus, Eye, ShieldCheck, ShieldX,
-  LogOut, BarChart3, AlertCircle, X, Save, Loader2, Phone, MapPin
+  Building2, Package, Users, CheckCircle, XCircle, Clock, Search, Pencil, Trash2,
+  Plus, Eye, ShieldCheck, ShieldX, BarChart3, X, Save, Loader2, MapPin, RefreshCw,
+  ClipboardList, Boxes, ExternalLink, ShieldAlert, RotateCcw, type LucideIcon
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
-import { MEDICINES, PHARMACIES, generateInventory, CATEGORIES, ADDIS_AREAS, type Medicine, type Pharmacy } from '../../lib/data'
+import Navbar from '../../components/Navbar'
+import ConfirmDialog from '../../components/ConfirmDialog'
+import { useAuth } from '../../lib/authContext'
+import { getAuthHeaders } from '../../lib/supabase'
+import {
+  ADDIS_AREAS,
+  CATEGORIES,
+  DOSAGE_FORMS,
+  formatLastUpdated,
+  type AdminAuditLog,
+  type Medicine,
+  type Pharmacy,
+  type PharmacyLicense,
+  type PharmacyStatus,
+  type Profile,
+  type UserRole,
+} from '../../lib/data'
 
-type Tab = 'overview' | 'pharmacies' | 'medicines' | 'requests'
+type Tab = 'overview' | 'requests' | 'pharmacies' | 'medicines' | 'inventory' | 'users' | 'audit'
 
-// Re-export ADDIS_AREAS from data.ts (add it if missing)
-const AREAS = [
-  'Bole','Kazanchis','Piassa','CMC','Gerji','Megenagna',
-  'Lebu','Sarbet','Lideta','Kolfe','Yeka','Akaki','Nifas Silk',
-  'Kirkos','Arada','Addis Ketema','4 Kilo','6 Kilo','Ayat',
-]
+interface MonitorInventoryRow {
+  id: number
+  pharmacy_id: number
+  medicine_id: number
+  quantity: number
+  status: string
+  price: number | null
+  last_updated: string
+  pharmacy?: { id: number; name: string; area: string; status: string }
+  medicine?: { id: number; name: string; generic: string; strength: string; dosage_form: string }
+}
+
+type ConfirmActionState =
+  | { type: 'approve'; pharmacy: Pharmacy }
+  | { type: 'reject'; pharmacy: Pharmacy }
+  | { type: 'suspend'; pharmacy: Pharmacy }
+  | { type: 'reactivate'; pharmacy: Pharmacy }
+  | { type: 'delete_pharm'; pharmacy: Pharmacy }
+  | { type: 'delete_med'; medicine: Medicine }
+  | null
 
 export default function AdminDashboard() {
   const router = useRouter()
-  const [tab, setTab] = useState<Tab>('overview')
-  const [pharmacies, setPharmacies] = useState<Pharmacy[]>([...PHARMACIES])
-  const [medicines, setMedicines] = useState<Medicine[]>([...MEDICINES])
-  const [searchPharm, setSearchPharm] = useState('')
-  const [searchMed, setSearchMed] = useState('')
-  const [editPharm, setEditPharm] = useState<Pharmacy | null>(null)
-  const [editMed, setEditMed] = useState<Medicine | null>(null)
-  const [showAddPharm, setShowAddPharm] = useState(false)
-  const [showAddMed, setShowAddMed] = useState(false)
-  const [deletePharm, setDeletePharm] = useState<number | null>(null)
-  const [deleteMed, setDeleteMed] = useState<number | null>(null)
-  const [saving, setSaving] = useState(false)
+  const { loading: authLoading, user, profile } = useAuth()
 
-  const [newPharm, setNewPharm] = useState<Partial<Pharmacy>>({
-    name: '', area: '', phone: '', hours: '', address: '', license_number: '',
-    owner_name: '', owner_email: '', verified: false, status: 'pending', lat: 9.02, lng: 38.77
-  })
-  const [newMed, setNewMed] = useState<Partial<Medicine>>({
-    name: '', generic: '', category: '', requires_rx: false, description: ''
-  })
+  const [tab, setTab] = useState<Tab>('overview')
+  const [loadingData, setLoadingData] = useState(true)
+  const [loadError, setLoadError] = useState('')
+
+  const [pharmacies, setPharmacies] = useState<Pharmacy[]>([])
+  const [licenses, setLicenses] = useState<PharmacyLicense[]>([])
+  const [medicines, setMedicines] = useState<Medicine[]>([])
+  const [profiles, setProfiles] = useState<Profile[]>([])
+  const [inventoryRows, setInventoryRows] = useState<MonitorInventoryRow[]>([])
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([])
+
+  const [searchPharm, setSearchPharm] = useState('')
+  const [filterPharmStatus, setFilterPharmStatus] = useState<'all' | PharmacyStatus>('all')
+  const [searchMed, setSearchMed] = useState('')
+  const [searchInv, setSearchInv] = useState('')
+  const [searchUser, setSearchUser] = useState('')
+  const [filterRole, setFilterRole] = useState<'all' | UserRole>('all')
+
+  const [confirmState, setConfirmState] = useState<ConfirmActionState>(null)
+  const [confirmLoading, setConfirmLoading] = useState(false)
+
+  // License preview modal
+  const [licenseModal, setLicenseModal] = useState<{
+    pharmacy: Pharmacy
+    signedUrl: string
+    license: PharmacyLicense
+  } | null>(null)
+  const [loadingLicenseId, setLoadingLicenseId] = useState<number | null>(null)
+
+  // Edit / Add modals
+  const [editPharm, setEditPharm] = useState<Pharmacy | null>(null)
+  const [savingPharm, setSavingPharm] = useState(false)
+
+  const [medModal, setMedModal] = useState<{ mode: 'add' | 'edit'; data: Partial<Medicine> } | null>(null)
+  const [savingMed, setSavingMed] = useState(false)
+
+  const loadOverview = useCallback(async () => {
+    setLoadingData(true)
+    setLoadError('')
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/admin/overview', { headers })
+      const data = await res.json()
+      if (!res.ok) {
+        setLoadError(data.error || 'Failed to load administrator data.')
+        setLoadingData(false)
+        return
+      }
+      setPharmacies(data.pharmacies || [])
+      setLicenses(data.licenses || [])
+      setMedicines(data.medicines || [])
+      setProfiles(data.profiles || [])
+      setInventoryRows(data.inventory || [])
+      setAuditLogs(data.auditLogs || [])
+    } catch {
+      setLoadError('Network error while loading administrator console.')
+    } finally {
+      setLoadingData(false)
+    }
+  }, [])
 
   useEffect(() => {
-    if (!localStorage.getItem('medmap_admin')) router.push('/admin/login')
-  }, [router])
-
-  const logout = () => { localStorage.removeItem('medmap_admin'); router.push('/admin/login') }
-
-  const active   = pharmacies.filter(p => p.status === 'active')
-  const pending  = pharmacies.filter(p => p.status === 'pending')
-  const verified = pharmacies.filter(p => p.verified)
-
-  const approvePharm = (id: number) => {
-    setPharmacies(ps => ps.map(p => p.id === id ? { ...p, status: 'active', verified: true } : p))
-    toast.success('Pharmacy approved and verified!')
-  }
-  const suspendPharm = (id: number) => {
-    setPharmacies(ps => ps.map(p => p.id === id ? { ...p, status: 'suspended' } : p))
-    toast.success('Pharmacy suspended')
-  }
-  const deletePharmacy = (id: number) => {
-    setPharmacies(ps => ps.filter(p => p.id !== id))
-    setDeletePharm(null)
-    toast.success('Pharmacy deleted')
-  }
-  const deleteMedicine = (id: number) => {
-    setMedicines(ms => ms.filter(m => m.id !== id))
-    setDeleteMed(null)
-    toast.success('Medicine deleted from master catalog')
-  }
-
-  const savePharmEdit = async () => {
-    if (!editPharm) return
-    setSaving(true); await new Promise(r => setTimeout(r, 500)); setSaving(false)
-    setPharmacies(ps => ps.map(p => p.id === editPharm.id ? editPharm : p))
-    setEditPharm(null); toast.success('Pharmacy updated!')
-  }
-  const saveMedEdit = async () => {
-    if (!editMed) return
-    setSaving(true); await new Promise(r => setTimeout(r, 500)); setSaving(false)
-    setMedicines(ms => ms.map(m => m.id === editMed.id ? editMed : m))
-    setEditMed(null); toast.success('Medicine updated!')
-  }
-
-  const addPharmacy = async () => {
-    if (!newPharm.name || !newPharm.license_number) { toast.error('Name and license required'); return }
-    const id = Math.max(...pharmacies.map(p => p.id)) + 1
-    setPharmacies(ps => [...ps, { ...newPharm, id, created_at: new Date().toISOString() } as Pharmacy])
-    setShowAddPharm(false)
-    setNewPharm({ name:'',area:'',phone:'',hours:'',address:'',license_number:'',owner_name:'',owner_email:'',verified:false,status:'pending',lat:9.02,lng:38.77 })
-    toast.success('Pharmacy added!')
-  }
-  const addMedicine = async () => {
-    if (!newMed.name || !newMed.generic) { toast.error('Name and generic name required'); return }
-    const id = Math.max(...medicines.map(m => m.id)) + 1
-    setMedicines(ms => [...ms, { ...newMed, id } as Medicine])
-    setShowAddMed(false)
-    setNewMed({ name:'',generic:'',category:'',requires_rx:false,description:'' })
-    toast.success('Medicine added to master catalog!')
-  }
-
-  const filteredPharm = pharmacies.filter(p => {
-    const q = searchPharm.toLowerCase()
-    return !q || p.name.toLowerCase().includes(q) || p.area.toLowerCase().includes(q) || p.owner_name.toLowerCase().includes(q)
-  })
-  const filteredMed = medicines.filter(m => {
-    const q = searchMed.toLowerCase()
-    return !q || m.name.toLowerCase().includes(q) || m.generic.toLowerCase().includes(q) || m.category.toLowerCase().includes(q)
-  })
-
-  const statusBadge = (status: string) => {
-    const map: Record<string, string> = {
-      active: 'bg-emerald-50 text-emerald-700',
-      pending: 'bg-amber-50 text-amber-700',
-      suspended: 'bg-red-50 text-red-700',
+    if (authLoading) return
+    if (!user) {
+      router.replace('/admin/login')
+      return
     }
-    return map[status] || 'bg-gray-100 text-gray-600'
+    if (profile?.role === 'admin') {
+      loadOverview()
+    } else {
+      setLoadingData(false)
+    }
+  }, [authLoading, user, profile, router, loadOverview])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (licenseModal) setLicenseModal(null)
+        if (editPharm && !savingPharm) setEditPharm(null)
+        if (medModal && !savingMed) setMedModal(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [licenseModal, editPharm, savingPharm, medModal, savingMed])
+
+  const stats = useMemo(() => {
+    const pending = pharmacies.filter(p => p.status === 'pending')
+    const approved = pharmacies.filter(p => p.status === 'approved')
+    const rejected = pharmacies.filter(p => p.status === 'rejected')
+    const suspended = pharmacies.filter(p => p.status === 'suspended')
+    const customers = profiles.filter(u => u.role === 'customer')
+    return {
+      totalPharmacies: pharmacies.length,
+      pendingCount: pending.length,
+      approvedCount: approved.length,
+      rejectedCount: rejected.length,
+      suspendedCount: suspended.length,
+      customerCount: customers.length,
+      medicineCount: medicines.length,
+      inventoryCount: inventoryRows.length,
+      pendingList: pending,
+    }
+  }, [pharmacies, profiles, medicines, inventoryRows])
+
+  const licenseByPharmacy = useMemo(() => {
+    const map = new Map<number, PharmacyLicense>()
+    for (const lic of licenses) {
+      if (!map.has(lic.pharmacy_id)) map.set(lic.pharmacy_id, lic)
+    }
+    return map
+  }, [licenses])
+
+  const openLicensePreview = async (pharmacy: Pharmacy) => {
+    setLoadingLicenseId(pharmacy.id)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch(`/api/admin/license-url?pharmacyId=${pharmacy.id}`, { headers })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'No license document available for this pharmacy.')
+        setLoadingLicenseId(null)
+        return
+      }
+      setLicenseModal({ pharmacy, signedUrl: data.signedUrl, license: data.license })
+    } catch {
+      toast.error('Network error while loading license preview.')
+    } finally {
+      setLoadingLicenseId(null)
+    }
   }
 
-  const TABS: { id: Tab; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { id: 'overview',   label: 'Overview',   icon: <BarChart3 size={14} /> },
-    { id: 'pharmacies', label: 'Pharmacies', icon: <Building2 size={14} />, badge: pending.length || undefined },
-    { id: 'medicines',  label: 'Medicines',  icon: <Package size={14} /> },
-    { id: 'requests',   label: 'Requests',   icon: <Clock size={14} />,    badge: pending.length || undefined },
+  const executeConfirmedAction = async (reason?: string) => {
+    if (!confirmState) return
+    setConfirmLoading(true)
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+
+      if (confirmState.type === 'approve' || confirmState.type === 'reactivate' || confirmState.type === 'reject' || confirmState.type === 'suspend') {
+        const res = await fetch('/api/admin/pharmacies', {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({
+            id: confirmState.pharmacy.id,
+            action: confirmState.type,
+            reason,
+          }),
+        })
+        const data = await res.json()
+        if (!res.ok) {
+          toast.error(data.error || 'Action failed.')
+          setConfirmLoading(false)
+          return
+        }
+        toast.success(
+          confirmState.type === 'approve'
+            ? 'Pharmacy approved and verified'
+            : confirmState.type === 'reactivate'
+              ? 'Pharmacy reactivated'
+              : confirmState.type === 'reject'
+                ? 'Application rejected with reason'
+                : 'Pharmacy suspended'
+        )
+      } else if (confirmState.type === 'delete_pharm') {
+        const res = await fetch(`/api/admin/pharmacies?id=${confirmState.pharmacy.id}`, {
+          method: 'DELETE',
+          headers,
+        })
+        const data = await res.json()
+        if (!res.ok) {
+          toast.error(data.error || 'Failed to delete pharmacy.')
+          setConfirmLoading(false)
+          return
+        }
+        toast.success('Pharmacy deleted')
+      } else if (confirmState.type === 'delete_med') {
+        const res = await fetch(`/api/admin/medicines?id=${confirmState.medicine.id}`, {
+          method: 'DELETE',
+          headers,
+        })
+        const data = await res.json()
+        if (!res.ok) {
+          toast.error(data.error || 'Failed to delete medicine.')
+          setConfirmLoading(false)
+          return
+        }
+        toast.success('Medicine deleted from catalog')
+      }
+
+      setConfirmState(null)
+      await loadOverview()
+    } catch {
+      toast.error('Network error while performing action.')
+    } finally {
+      setConfirmLoading(false)
+    }
+  }
+
+  const handleSavePharmacyEdit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editPharm) return
+    setSavingPharm(true)
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/admin/pharmacies', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ id: editPharm.id, action: 'edit', pharmacy: editPharm }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to save pharmacy.')
+        setSavingPharm(false)
+        return
+      }
+      setEditPharm(null)
+      toast.success('Pharmacy details updated')
+      await loadOverview()
+    } catch {
+      toast.error('Network error while saving pharmacy.')
+    } finally {
+      setSavingPharm(false)
+    }
+  }
+
+  const handleSaveMedicine = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!medModal) return
+    if (!medModal.data.name?.trim() || !medModal.data.generic?.trim()) {
+      toast.error('Brand/display name and generic name are required.')
+      return
+    }
+    setSavingMed(true)
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/admin/medicines', {
+        method: medModal.mode === 'add' ? 'POST' : 'PATCH',
+        headers,
+        body: JSON.stringify(medModal.data),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Could not save medicine.')
+        setSavingMed(false)
+        return
+      }
+      setMedModal(null)
+      toast.success(medModal.mode === 'add' ? 'Medicine added to catalog' : 'Medicine updated')
+      await loadOverview()
+    } catch {
+      toast.error('Network error while saving medicine.')
+    } finally {
+      setSavingMed(false)
+    }
+  }
+
+  const handleRoleChange = async (targetUser: Profile, newRole: UserRole) => {
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ id: targetUser.id, role: newRole }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Could not update role.')
+        return
+      }
+      toast.success(`Updated role for ${targetUser.email} to ${newRole}`)
+      await loadOverview()
+    } catch {
+      toast.error('Network error while updating user role.')
+    }
+  }
+
+  const filteredPharmacies = useMemo(() => {
+    const q = searchPharm.trim().toLowerCase()
+    return pharmacies
+      .filter(p => (filterPharmStatus === 'all' ? true : p.status === filterPharmStatus))
+      .filter(
+        p =>
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          p.area.toLowerCase().includes(q) ||
+          p.owner_name.toLowerCase().includes(q) ||
+          p.license_number.toLowerCase().includes(q)
+      )
+  }, [pharmacies, filterPharmStatus, searchPharm])
+
+  const filteredMedicines = useMemo(() => {
+    const q = searchMed.trim().toLowerCase()
+    return medicines.filter(
+      m =>
+        !q ||
+        m.name.toLowerCase().includes(q) ||
+        m.generic.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q)
+    )
+  }, [medicines, searchMed])
+
+  const filteredInventory = useMemo(() => {
+    const q = searchInv.trim().toLowerCase()
+    return inventoryRows.filter(
+      row =>
+        !q ||
+        row.pharmacy?.name.toLowerCase().includes(q) ||
+        row.medicine?.name.toLowerCase().includes(q) ||
+        row.medicine?.generic.toLowerCase().includes(q)
+    )
+  }, [inventoryRows, searchInv])
+
+  const filteredUsers = useMemo(() => {
+    const q = searchUser.trim().toLowerCase()
+    return profiles
+      .filter(u => (filterRole === 'all' ? true : u.role === filterRole))
+      .filter(
+        u =>
+          !q ||
+          u.email.toLowerCase().includes(q) ||
+          (u.full_name || '').toLowerCase().includes(q) ||
+          (u.phone || '').toLowerCase().includes(q)
+      )
+  }, [profiles, filterRole, searchUser])
+
+  const statusBadge = (status: PharmacyStatus) => {
+    const map: Record<PharmacyStatus, string> = {
+      approved: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      pending: 'bg-amber-50 text-amber-800 border-amber-200',
+      rejected: 'bg-red-50 text-red-800 border-red-200',
+      suspended: 'bg-slate-200 text-slate-800 border-slate-300',
+    }
+    return map[status]
+  }
+
+  if (authLoading || loadingData) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar dark subtitle="Administrator console" />
+        <div className="flex-1 flex items-center justify-center">
+          <Loader2 size={28} className="animate-spin text-emerald-700" />
+        </div>
+      </div>
+    )
+  }
+
+  if (profile?.role !== 'admin') {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar dark subtitle="Access restricted" />
+        <main id="main-content" className="flex-1 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-4">
+            <ShieldAlert size={36} className="text-red-600 mx-auto" />
+            <h1 className="font-display font-bold text-xl text-slate-900">Administrator Access Required</h1>
+            <p className="text-sm text-slate-600">
+              You do not have administrator permissions to view this console.
+            </p>
+            <Link href="/" className="inline-flex h-10 px-5 items-center justify-center rounded-xl bg-emerald-700 text-white text-sm font-semibold">
+              Return to MedMap
+            </Link>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  const TABS: { id: Tab; label: string; icon: LucideIcon; badge?: number }[] = [
+    { id: 'overview', label: 'Overview', icon: BarChart3 },
+    { id: 'requests', label: 'Applications', icon: Clock, badge: stats.pendingCount || undefined },
+    { id: 'pharmacies', label: 'Pharmacies', icon: Building2 },
+    { id: 'medicines', label: 'Medicines', icon: Package },
+    { id: 'inventory', label: 'Inventory Monitor', icon: Boxes },
+    { id: 'users', label: 'Users', icon: Users },
+    { id: 'audit', label: 'Audit Logs', icon: ClipboardList },
   ]
 
   return (
     <>
-      <Head><title>Admin Dashboard — MedMap</title></Head>
-      <div className="min-h-screen bg-gray-50 flex flex-col">
+      <Head>
+        <title>Admin Console — MedMap</title>
+      </Head>
+      <div className="min-h-screen flex flex-col bg-slate-50">
+        <Navbar dark subtitle="Administrator console" />
 
-        {/* HEADER */}
-        <header className="bg-gray-900 px-6 h-16 flex items-center gap-4 sticky top-0 z-40">
-          <a href="/" className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-brand rounded-lg flex items-center justify-center">
-              <Pill size={15} className="text-white" />
+        <main id="main-content" className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display font-extrabold text-2xl text-slate-900">Platform Administration</h1>
+              <p className="text-xs text-slate-600 mt-0.5">Verify pharmacy licenses, manage catalog & monitor platform activity</p>
             </div>
-            <span className="font-display font-bold text-white">MedMap</span>
-          </a>
-          <span className="text-white/40">|</span>
-          <div className="flex items-center gap-1.5 text-white/80 text-sm">
-            <ShieldCheck size={14} className="text-brand-mid" /> Admin Dashboard
+            <button
+              type="button"
+              onClick={loadOverview}
+              className="h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5"
+            >
+              <RefreshCw size={13} /> Refresh Data
+            </button>
           </div>
-          <button onClick={logout} className="ml-auto h-8 px-3 rounded-lg text-xs text-white/60 hover:text-white hover:bg-white/10 flex items-center gap-1.5 transition-colors">
-            <LogOut size={13} /> Logout
-          </button>
-        </header>
 
-        <div className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+          {loadError && (
+            <div role="alert" className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between">
+              <span>{loadError}</span>
+              <button type="button" onClick={loadOverview} className="px-3 py-1 rounded-lg bg-red-100 text-xs font-semibold">Retry</button>
+            </div>
+          )}
 
           {/* TABS */}
-          <div className="flex items-center gap-1 border-b border-gray-200">
-            {TABS.map(t => (
-              <button key={t.id} onClick={() => setTab(t.id)}
-                className={clsx('h-10 px-4 text-sm font-medium flex items-center gap-1.5 border-b-2 transition-colors -mb-px relative',
-                  tab === t.id ? 'border-brand text-brand' : 'border-transparent text-gray-500 hover:text-gray-700')}>
-                {t.icon} {t.label}
-                {t.badge ? <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-red-500 text-white text-[9px] font-bold rounded-full flex items-center justify-center">{t.badge}</span> : null}
-              </button>
-            ))}
+          <div role="tablist" aria-label="Admin sections" className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto">
+            {TABS.map(t => {
+              const Icon = t.icon
+              return (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={clsx(
+                    'h-11 px-4 text-sm font-semibold flex items-center gap-1.5 border-b-2 transition-colors whitespace-nowrap -mb-px',
+                    tab === t.id
+                      ? 'border-emerald-700 text-emerald-800'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  )}
+                >
+                  <Icon size={15} />
+                  {t.label}
+                  {t.badge ? (
+                    <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold">
+                      {t.badge}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
           </div>
 
           {/* OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {[
-                  { label: 'Total Pharmacies', value: pharmacies.length, sub: `${active.length} active`, color: 'text-gray-900' },
-                  { label: 'Pending Approval', value: pending.length,    sub: 'awaiting review',        color: 'text-amber-700' },
-                  { label: 'Verified',          value: verified.length,   sub: 'EFDA confirmed',         color: 'text-emerald-700' },
-                  { label: 'Medicines',         value: medicines.length,  sub: 'in master catalog',      color: 'text-brand' },
-                ].map(s => (
-                  <div key={s.label} className="bg-white border border-gray-200 rounded-xl p-5">
-                    <p className="text-xs text-gray-500 mb-1">{s.label}</p>
-                    <p className={clsx('font-display font-bold text-3xl', s.color)}>{s.value}</p>
-                    <p className="text-xs text-gray-400 mt-1">{s.sub}</p>
+                  { label: 'Total Pharmacies', value: stats.totalPharmacies, sub: `${stats.approvedCount} approved`, color: 'text-slate-900' },
+                  { label: 'Pending Review', value: stats.pendingCount, sub: `${stats.rejectedCount} rejected · ${stats.suspendedCount} suspended`, color: 'text-amber-700' },
+                  { label: 'Registered Customers', value: stats.customerCount, sub: `${profiles.length} total accounts`, color: 'text-emerald-800' },
+                  { label: 'Catalog & Stock', value: stats.medicineCount, sub: `${stats.inventoryCount} inventory records`, color: 'text-emerald-700' },
+                ].map(card => (
+                  <div key={card.label} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                    <p className="text-xs font-medium text-slate-500">{card.label}</p>
+                    <p className={clsx('font-display font-extrabold text-3xl mt-1', card.color)}>{card.value}</p>
+                    <p className="text-xs text-slate-500 mt-1">{card.sub}</p>
                   </div>
                 ))}
               </div>
-              <div className="bg-white border border-gray-200 rounded-xl p-5">
-                <h3 className="font-display font-semibold text-sm text-gray-700 mb-4">Pharmacies by Status</h3>
-                <div className="space-y-2">
-                  {['active','pending','suspended'].map(s => {
-                    const count = pharmacies.filter(p => p.status === s).length
-                    return (
-                      <div key={s} className="flex items-center gap-3">
-                        <span className="w-20 text-xs capitalize text-gray-600">{s}</span>
-                        <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
-                          <div className={clsx('h-full rounded-full', s==='active'?'bg-emerald-500':s==='pending'?'bg-amber-500':'bg-red-500')}
-                            style={{ width: `${count/pharmacies.length*100}%` }} />
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <h2 className="font-display font-bold text-sm text-slate-900 mb-4">Pharmacies by Verification Status</h2>
+                  <div className="space-y-3">
+                    {(
+                      [
+                        { key: 'approved', label: 'Approved', count: stats.approvedCount, bar: 'bg-emerald-600' },
+                        { key: 'pending', label: 'Pending', count: stats.pendingCount, bar: 'bg-amber-500' },
+                        { key: 'rejected', label: 'Rejected', count: stats.rejectedCount, bar: 'bg-red-600' },
+                        { key: 'suspended', label: 'Suspended', count: stats.suspendedCount, bar: 'bg-slate-500' },
+                      ] as const
+                    ).map(item => {
+                      const pct = stats.totalPharmacies > 0 ? Math.round((item.count / stats.totalPharmacies) * 100) : 0
+                      return (
+                        <div key={item.key} className="flex items-center gap-3">
+                          <span className="w-24 text-xs font-medium text-slate-700">{item.label}</span>
+                          <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div className={clsx('h-full rounded-full', item.bar)} style={{ width: `${pct}%` }} />
+                          </div>
+                          <span className="text-xs font-semibold text-slate-800 w-10 text-right">{item.count}</span>
                         </div>
-                        <span className="text-xs font-semibold text-gray-700 w-6 text-right">{count}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* PHARMACIES */}
-          {tab === 'pharmacies' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="relative flex-1 max-w-sm">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input value={searchPharm} onChange={e => setSearchPharm(e.target.value)} placeholder="Search pharmacies..."
-                    className="w-full h-9 pl-9 pr-4 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:border-brand" />
-                </div>
-                <button onClick={() => setShowAddPharm(true)}
-                  className="h-9 px-4 bg-brand text-white rounded-xl text-sm font-semibold flex items-center gap-1.5 hover:bg-brand-dark transition-colors ml-auto">
-                  <Plus size={15} /> Add Pharmacy
-                </button>
-              </div>
-              <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-100 bg-gray-50">
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Pharmacy</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden md:table-cell">Owner</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Status</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden lg:table-cell">License</th>
-                      <th className="px-4 py-3" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredPharm.map(p => (
-                      <tr key={p.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50 transition-colors">
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-gray-900 text-sm">{p.name}</div>
-                          <div className="text-xs text-gray-400 flex items-center gap-1 mt-0.5">
-                            <MapPin size={10} />{p.area}
-                            {p.verified && <span className="ml-1 text-brand">✓</span>}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 hidden md:table-cell">
-                          <div className="text-sm text-gray-700">{p.owner_name}</div>
-                          <div className="text-xs text-gray-400">{p.owner_email}</div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className={clsx('text-xs font-semibold px-2.5 py-1 rounded-lg capitalize', statusBadge(p.status))}>{p.status}</span>
-                        </td>
-                        <td className="px-4 py-3 hidden lg:table-cell">
-                          <span className="font-mono text-xs text-gray-500">{p.license_number}</span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1">
-                            {p.status === 'pending' && (
-                              <button onClick={() => approvePharm(p.id)}
-                                className="h-7 px-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1 hover:bg-emerald-100 transition-colors">
-                                <CheckCircle size={11} /> Approve
-                              </button>
-                            )}
-                            {p.status === 'active' && (
-                              <button onClick={() => suspendPharm(p.id)}
-                                className="h-7 px-2.5 bg-red-50 text-red-600 border border-red-200 rounded-lg text-xs font-medium flex items-center gap-1 hover:bg-red-100 transition-colors">
-                                <ShieldX size={11} /> Suspend
-                              </button>
-                            )}
-                            <button onClick={() => setEditPharm({ ...p })}
-                              className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-brand hover:bg-brand-light transition-colors">
-                              <Pencil size={13} />
-                            </button>
-                            <button onClick={() => setDeletePharm(p.id)}
-                              className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors">
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* MEDICINES */}
-          {tab === 'medicines' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="relative flex-1 max-w-sm">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input value={searchMed} onChange={e => setSearchMed(e.target.value)} placeholder="Search medicines..."
-                    className="w-full h-9 pl-9 pr-4 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:border-brand" />
-                </div>
-                <button onClick={() => setShowAddMed(true)}
-                  className="h-9 px-4 bg-brand text-white rounded-xl text-sm font-semibold flex items-center gap-1.5 hover:bg-brand-dark transition-colors ml-auto">
-                  <Plus size={15} /> Add Medicine
-                </button>
-              </div>
-              <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-100 bg-gray-50">
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Medicine Name</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden md:table-cell">Generic</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden md:table-cell">Category</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Rx</th>
-                      <th className="px-4 py-3" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredMed.map(m => (
-                      <tr key={m.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50 transition-colors">
-                        <td className="px-4 py-3 font-medium text-gray-900">{m.name}</td>
-                        <td className="px-4 py-3 text-gray-500 hidden md:table-cell">{m.generic}</td>
-                        <td className="px-4 py-3 hidden md:table-cell">
-                          <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-lg">{m.category}</span>
-                        </td>
-                        <td className="px-4 py-3">
-                          {m.requires_rx
-                            ? <span className="text-xs bg-orange-50 text-orange-700 border border-orange-200 px-2 py-0.5 rounded font-medium">Required</span>
-                            : <span className="text-xs text-gray-400">No</span>}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1">
-                            <button onClick={() => setEditMed({ ...m })}
-                              className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-brand hover:bg-brand-light transition-colors">
-                              <Pencil size={13} />
-                            </button>
-                            <button onClick={() => setDeleteMed(m.id)}
-                              className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors">
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* PENDING REQUESTS */}
-          {tab === 'requests' && (
-            <div className="space-y-4">
-              <h2 className="font-display font-semibold text-gray-900">Pending Pharmacy Applications</h2>
-              {pending.length === 0 ? (
-                <div className="bg-white border border-gray-200 rounded-xl p-12 text-center">
-                  <CheckCircle size={32} className="text-emerald-400 mx-auto mb-3" />
-                  <p className="font-semibold text-gray-700">All caught up!</p>
-                  <p className="text-sm text-gray-400 mt-1">No pending pharmacy applications.</p>
-                </div>
-              ) : pending.map(p => (
-                <div key={p.id} className="bg-white border border-amber-200 rounded-xl p-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-display font-semibold text-gray-900">{p.name}</h3>
-                        <span className="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded font-medium">Pending</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-6 gap-y-1 mt-3">
-                        {[
-                          ['Owner', p.owner_name],
-                          ['Email', p.owner_email],
-                          ['Phone', p.phone],
-                          ['Area', p.area],
-                          ['Address', p.address],
-                          ['EFDA License', p.license_number],
-                          ['Applied', new Date(p.created_at).toLocaleDateString()],
-                        ].map(([k, v]) => (
-                          <div key={k} className="text-xs">
-                            <span className="text-gray-400">{k}: </span>
-                            <span className="text-gray-700 font-medium">{v}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="flex flex-col gap-2 flex-shrink-0">
-                      <button onClick={() => approvePharm(p.id)}
-                        className="h-9 px-4 bg-emerald-600 text-white rounded-xl text-sm font-semibold flex items-center gap-1.5 hover:bg-emerald-700 transition-colors">
-                        <CheckCircle size={14} /> Approve
-                      </button>
-                      <button onClick={() => setDeletePharm(p.id)}
-                        className="h-9 px-4 border border-red-200 text-red-600 rounded-xl text-sm font-medium flex items-center gap-1.5 hover:bg-red-50 transition-colors">
-                        <XCircle size={14} /> Reject
-                      </button>
-                    </div>
+                      )
+                    })}
                   </div>
                 </div>
-              ))}
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="font-display font-bold text-sm text-slate-900">Recent Admin Audit Activity</h2>
+                    <button type="button" onClick={() => setTab('audit')} className="text-xs font-semibold text-emerald-700 hover:underline">
+                      View all
+                    </button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {auditLogs.slice(0, 5).map(log => (
+                      <div key={log.id} className="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 last:border-0">
+                        <div>
+                          <span className="font-semibold text-slate-900">{log.action.replace(/_/g, ' ')}</span>
+                          <span className="text-slate-500 ml-2">({log.target_type} #{log.target_id})</span>
+                        </div>
+                        <span className="text-slate-400">{formatLastUpdated(log.created_at)}</span>
+                      </div>
+                    ))}
+                    {auditLogs.length === 0 && <p className="text-sm text-slate-500">No audit events recorded yet.</p>}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
-        </div>
-      </div>
 
-      {/* EDIT PHARMACY MODAL */}
-      {editPharm && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 overflow-y-auto" onClick={() => setEditPharm(null)}>
-          <div className="bg-white rounded-2xl w-full max-w-lg my-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-              <h2 className="font-display font-bold text-lg text-gray-900">Edit Pharmacy</h2>
-              <button onClick={() => setEditPharm(null)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100"><X size={16} /></button>
-            </div>
-            <div className="p-6 grid grid-cols-2 gap-4">
-              {[
-                { key: 'name', label: 'Name', col: 2 },
-                { key: 'owner_name', label: 'Owner Name' },
-                { key: 'owner_email', label: 'Email' },
-                { key: 'phone', label: 'Phone' },
-                { key: 'hours', label: 'Hours' },
-                { key: 'address', label: 'Address', col: 2 },
-                { key: 'license_number', label: 'EFDA License', col: 2 },
-              ].map(f => (
-                <div key={f.key} className={f.col === 2 ? 'col-span-2' : ''}>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">{f.label}</label>
-                  <input value={(editPharm as any)[f.key]} onChange={e => setEditPharm(ep => ep ? { ...ep, [f.key]: e.target.value } : ep)}
-                    className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-brand" />
+          {/* PENDING APPLICATIONS */}
+          {tab === 'requests' && (
+            <div className="space-y-4">
+              <h2 className="font-display font-bold text-lg text-slate-900">Pending Pharmacy Applications ({stats.pendingCount})</h2>
+              {stats.pendingList.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center">
+                  <CheckCircle size={32} className="text-emerald-600 mx-auto mb-3" />
+                  <p className="font-semibold text-slate-900">All applications reviewed</p>
+                  <p className="text-sm text-slate-500 mt-1">No pending pharmacy registrations awaiting verification.</p>
                 </div>
-              ))}
-              <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Area</label>
-                <select value={editPharm.area} onChange={e => setEditPharm(ep => ep ? { ...ep, area: e.target.value } : ep)}
-                  className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:border-brand">
-                  {AREAS.map(a => <option key={a} value={a}>{a}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Status</label>
-                <select value={editPharm.status} onChange={e => setEditPharm(ep => ep ? { ...ep, status: e.target.value as any } : ep)}
-                  className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:border-brand">
-                  <option value="active">Active</option>
+              ) : (
+                stats.pendingList.map(p => {
+                  const lic = licenseByPharmacy.get(p.id)
+                  return (
+                    <div key={p.id} className="bg-white border border-amber-200 rounded-2xl p-5 shadow-sm">
+                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                        <div className="flex-1 space-y-3">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="font-display font-bold text-lg text-slate-900">{p.name}</h3>
+                            <span className="text-xs bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full font-semibold">
+                              Pending Review
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                            <div><span className="text-slate-500">Owner:</span> <strong className="text-slate-900">{p.owner_name}</strong></div>
+                            <div><span className="text-slate-500">Email:</span> <strong className="text-slate-900">{p.owner_email}</strong></div>
+                            <div><span className="text-slate-500">Phone:</span> <strong className="text-slate-900">{p.phone}</strong></div>
+                            <div><span className="text-slate-500">Area:</span> <strong className="text-slate-900">{p.area}</strong></div>
+                            <div><span className="text-slate-500">Address:</span> <strong className="text-slate-900">{p.address}</strong></div>
+                            <div><span className="text-slate-500">EFDA License:</span> <strong className="font-mono text-slate-900">{p.license_number}</strong></div>
+                          </div>
+                          {p.notes && (
+                            <p className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-slate-700">
+                              <strong>Applicant notes:</strong> {p.notes}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap lg:flex-col gap-2 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openLicensePreview(p)}
+                            disabled={loadingLicenseId === p.id || !lic}
+                            className="h-9 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          >
+                            {loadingLicenseId === p.id ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}
+                            {lic ? 'Preview License' : 'No File Uploaded'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmState({ type: 'approve', pharmacy: p })}
+                            className="h-9 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <CheckCircle size={14} /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmState({ type: 'reject', pharmacy: p })}
+                            className="h-9 px-4 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <XCircle size={14} /> Reject with Reason
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+
+          {/* PHARMACIES TAB */}
+          {tab === 'pharmacies' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative flex-1">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    aria-label="Search pharmacies"
+                    value={searchPharm}
+                    onChange={e => setSearchPharm(e.target.value)}
+                    placeholder="Search by pharmacy name, area, owner, or license..."
+                    className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
+                  />
+                </div>
+                <select
+                  aria-label="Filter pharmacies by status"
+                  value={filterPharmStatus}
+                  onChange={e => setFilterPharmStatus(e.target.value as 'all' | PharmacyStatus)}
+                  className="h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="approved">Approved</option>
                   <option value="pending">Pending</option>
+                  <option value="rejected">Rejected</option>
                   <option value="suspended">Suspended</option>
                 </select>
               </div>
-              <div className="col-span-2 flex items-center gap-2">
-                <input type="checkbox" id="verifiedCheck" checked={editPharm.verified}
-                  onChange={e => setEditPharm(ep => ep ? { ...ep, verified: e.target.checked } : ep)}
-                  className="w-4 h-4 accent-brand" />
-                <label htmlFor="verifiedCheck" className="text-sm text-gray-700">Mark as Verified (EFDA confirmed)</label>
+
+              <div className="hidden md:block bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th className="px-4 py-3">Pharmacy</th>
+                      <th className="px-4 py-3">Owner</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">License</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPharmacies.map(p => (
+                      <tr key={p.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/60">
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-900">{p.name}</div>
+                          <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                            <MapPin size={11} /> {p.area} · {p.address}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="text-slate-800">{p.owner_name}</div>
+                          <div className="text-xs text-slate-500">{p.owner_email}</div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className={clsx('inline-block text-xs font-semibold px-2.5 py-1 rounded-full border capitalize', statusBadge(p.status))}>
+                            {p.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-mono text-xs text-slate-700">{p.license_number}</div>
+                          {licenseByPharmacy.has(p.id) && (
+                            <button
+                              type="button"
+                              onClick={() => openLicensePreview(p)}
+                              className="text-xs font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1 mt-0.5"
+                            >
+                              <Eye size={11} /> Preview file
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {p.status === 'pending' && (
+                              <>
+                                <button type="button" onClick={() => setConfirmState({ type: 'approve', pharmacy: p })} className="h-8 px-2.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold">
+                                  Approve
+                                </button>
+                                <button type="button" onClick={() => setConfirmState({ type: 'reject', pharmacy: p })} className="h-8 px-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs font-semibold">
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {p.status === 'approved' && (
+                              <button type="button" onClick={() => setConfirmState({ type: 'suspend', pharmacy: p })} className="h-8 px-2.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1">
+                                <ShieldX size={12} /> Suspend
+                              </button>
+                            )}
+                            {(p.status === 'suspended' || p.status === 'rejected') && (
+                              <button type="button" onClick={() => setConfirmState({ type: 'reactivate', pharmacy: p })} className="h-8 px-2.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1">
+                                <RotateCcw size={12} /> Reactivate
+                              </button>
+                            )}
+                            <button type="button" aria-label={`Edit ${p.name}`} onClick={() => setEditPharm({ ...p })} className="w-8 h-8 rounded-lg text-slate-500 hover:bg-slate-100 inline-flex items-center justify-center">
+                              <Pencil size={14} />
+                            </button>
+                            <button type="button" aria-label={`Delete ${p.name}`} onClick={() => setConfirmState({ type: 'delete_pharm', pharmacy: p })} className="w-8 h-8 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 inline-flex items-center justify-center">
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="md:hidden space-y-3">
+                {filteredPharmacies.map(p => (
+                  <div key={p.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold text-slate-900">{p.name}</h3>
+                        <p className="text-xs text-slate-500">{p.area} · {p.owner_name}</p>
+                      </div>
+                      <span className={clsx('text-xs font-semibold px-2.5 py-0.5 rounded-full border capitalize', statusBadge(p.status))}>
+                        {p.status}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                      {licenseByPharmacy.has(p.id) && (
+                        <button type="button" onClick={() => openLicensePreview(p)} className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold">
+                          Preview License
+                        </button>
+                      )}
+                      {p.status === 'approved' && (
+                        <button type="button" onClick={() => setConfirmState({ type: 'suspend', pharmacy: p })} className="h-8 px-3 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
+                          Suspend
+                        </button>
+                      )}
+                      {(p.status === 'suspended' || p.status === 'rejected') && (
+                        <button type="button" onClick={() => setConfirmState({ type: 'reactivate', pharmacy: p })} className="h-8 px-3 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold">
+                          Reactivate
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setEditPharm({ ...p })} className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold">
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-            <div className="flex gap-3 px-6 pb-6">
-              <button onClick={() => setEditPharm(null)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={savePharmEdit} disabled={saving} className="flex-1 h-10 bg-brand text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 hover:bg-brand-dark transition-colors disabled:opacity-50">
-                {saving ? <Loader2 size={15} className="animate-spin" /> : <><Save size={14} /> Save Changes</>}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          )}
 
-      {/* EDIT MEDICINE MODAL */}
-      {editMed && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setEditMed(null)}>
-          <div className="bg-white rounded-2xl w-full max-w-md" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-              <h2 className="font-display font-bold text-lg text-gray-900">Edit Medicine</h2>
-              <button onClick={() => setEditMed(null)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100"><X size={16} /></button>
-            </div>
-            <div className="p-6 space-y-4">
-              {[
-                { key: 'name', label: 'Brand Name' },
-                { key: 'generic', label: 'Generic Name' },
-                { key: 'description', label: 'Description' },
-              ].map(f => (
-                <div key={f.key}>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">{f.label}</label>
-                  <input value={(editMed as any)[f.key] || ''} onChange={e => setEditMed(em => em ? { ...em, [f.key]: e.target.value } : em)}
-                    className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-brand" />
+          {/* MEDICINES CATALOG TAB */}
+          {tab === 'medicines' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    aria-label="Search medicine catalog"
+                    value={searchMed}
+                    onChange={e => setSearchMed(e.target.value)}
+                    placeholder="Search medicine catalog..."
+                    className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
+                  />
                 </div>
-              ))}
-              <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Category</label>
-                <select value={editMed.category} onChange={e => setEditMed(em => em ? { ...em, category: e.target.value } : em)}
-                  className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:border-brand">
-                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                  <option value="Other">Other</option>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMedModal({
+                      mode: 'add',
+                      data: { name: '', generic: '', strength: '', dosage_form: 'Tablet', category: 'Antibiotics', requires_rx: false, description: '' },
+                    })
+                  }
+                  className="h-10 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 sm:ml-auto"
+                >
+                  <Plus size={16} /> Add Medicine
+                </button>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th className="px-4 py-3">Medicine</th>
+                      <th className="px-4 py-3">Generic</th>
+                      <th className="px-4 py-3">Strength & Form</th>
+                      <th className="px-4 py-3">Category</th>
+                      <th className="px-4 py-3">Rx</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredMedicines.map(m => (
+                      <tr key={m.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-semibold text-slate-900">{m.name}</td>
+                        <td className="px-4 py-3 text-slate-600">{m.generic}</td>
+                        <td className="px-4 py-3 text-xs text-slate-600">{[m.strength, m.dosage_form].filter(Boolean).join(' · ')}</td>
+                        <td className="px-4 py-3"><span className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded-lg">{m.category}</span></td>
+                        <td className="px-4 py-3">{m.requires_rx ? <span className="text-xs bg-orange-50 text-orange-800 border border-orange-200 px-2 py-0.5 rounded font-semibold">Rx</span> : <span className="text-xs text-slate-400">No</span>}</td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex gap-1">
+                            <button type="button" aria-label={`Edit ${m.name}`} onClick={() => setMedModal({ mode: 'edit', data: { ...m } })} className="w-8 h-8 rounded-lg text-slate-500 hover:bg-slate-100 inline-flex items-center justify-center">
+                              <Pencil size={14} />
+                            </button>
+                            <button type="button" aria-label={`Delete ${m.name}`} onClick={() => setConfirmState({ type: 'delete_med', medicine: m })} className="w-8 h-8 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 inline-flex items-center justify-center">
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* INVENTORY MONITOR TAB */}
+          {tab === 'inventory' && (
+            <div className="space-y-4">
+              <div className="relative max-w-md">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  aria-label="Filter monitored inventory"
+                  value={searchInv}
+                  onChange={e => setSearchInv(e.target.value)}
+                  placeholder="Filter by pharmacy or medicine..."
+                  className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
+                />
+              </div>
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th className="px-4 py-3">Pharmacy</th>
+                      <th className="px-4 py-3">Medicine</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Qty</th>
+                      <th className="px-4 py-3">Price</th>
+                      <th className="px-4 py-3">Last Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredInventory.map(row => (
+                      <tr key={row.id} className="border-b border-slate-100 last:border-0">
+                        <td className="px-4 py-3 font-medium text-slate-900">{row.pharmacy?.name || `#${row.pharmacy_id}`}</td>
+                        <td className="px-4 py-3 text-slate-700">{row.medicine?.name || `#${row.medicine_id}`}</td>
+                        <td className="px-4 py-3 capitalize text-xs font-semibold">{row.status}</td>
+                        <td className="px-4 py-3">{row.quantity}</td>
+                        <td className="px-4 py-3">{row.price !== null ? `ETB ${row.price}` : '—'}</td>
+                        <td className="px-4 py-3 text-xs text-slate-500">{formatLastUpdated(row.last_updated)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* USERS TAB */}
+          {tab === 'users' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    aria-label="Search users"
+                    value={searchUser}
+                    onChange={e => setSearchUser(e.target.value)}
+                    placeholder="Search users by name, email, or phone..."
+                    className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
+                  />
+                </div>
+                <select
+                  aria-label="Filter by role"
+                  value={filterRole}
+                  onChange={e => setFilterRole(e.target.value as 'all' | UserRole)}
+                  className="h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+                >
+                  <option value="all">All Roles</option>
+                  <option value="customer">Customers</option>
+                  <option value="pharmacy">Pharmacies</option>
+                  <option value="admin">Administrators</option>
                 </select>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th className="px-4 py-3">User</th>
+                      <th className="px-4 py-3">Phone</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Joined</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map(u => (
+                      <tr key={u.id} className="border-b border-slate-100 last:border-0">
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-900">{u.full_name || 'Unnamed User'}</div>
+                          <div className="text-xs text-slate-500">{u.email}</div>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600">{u.phone || '—'}</td>
+                        <td className="px-4 py-3">
+                          <select
+                            aria-label={`Role for ${u.email}`}
+                            value={u.role}
+                            disabled={u.id === user?.id}
+                            onChange={e => handleRoleChange(u, e.target.value as UserRole)}
+                            className="h-8 px-2 border border-slate-300 rounded-lg text-xs bg-white disabled:opacity-60"
+                          >
+                            <option value="customer">customer</option>
+                            <option value="pharmacy">pharmacy</option>
+                            <option value="admin">admin</option>
+                          </select>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-500">{new Date(u.created_at).toLocaleDateString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* AUDIT LOGS TAB */}
+          {tab === 'audit' && (
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    <th className="px-4 py-3">Action</th>
+                    <th className="px-4 py-3">Admin</th>
+                    <th className="px-4 py-3">Target</th>
+                    <th className="px-4 py-3">Details</th>
+                    <th className="px-4 py-3">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLogs.map(log => (
+                    <tr key={log.id} className="border-b border-slate-100 last:border-0">
+                      <td className="px-4 py-3 font-semibold text-slate-900 capitalize">{log.action.replace(/_/g, ' ')}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{log.admin_email || log.admin_id || 'System'}</td>
+                      <td className="px-4 py-3 text-xs text-slate-700">{log.target_type} #{log.target_id}</td>
+                      <td className="px-4 py-3 text-xs text-slate-500 font-mono">{JSON.stringify(log.details)}</td>
+                      <td className="px-4 py-3 text-xs text-slate-500">{new Date(log.created_at).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                  {auditLogs.length === 0 && (
+                    <tr><td colSpan={5} className="text-center py-10 text-slate-500">No audit log records yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* LICENSE PREVIEW MODAL */}
+      {licenseModal && (
+        <div
+          className="fixed inset-0 z-[3000] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lic-modal-title"
+          onClick={() => setLicenseModal(null)}
+        >
+          <div className="bg-white rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h2 id="lic-modal-title" className="font-display font-bold text-lg text-slate-900">
+                  License Document — {licenseModal.pharmacy.name}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  EFDA #{licenseModal.pharmacy.license_number} · {licenseModal.license.file_name}
+                </p>
               </div>
               <div className="flex items-center gap-2">
-                <input type="checkbox" id="rxCheck" checked={editMed.requires_rx}
-                  onChange={e => setEditMed(em => em ? { ...em, requires_rx: e.target.checked } : em)}
-                  className="w-4 h-4 accent-brand" />
-                <label htmlFor="rxCheck" className="text-sm text-gray-700">Requires Prescription (Rx)</label>
+                <a
+                  href={licenseModal.signedUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-9 px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                >
+                  Open in Tab <ExternalLink size={12} />
+                </a>
+                <button type="button" onClick={() => setLicenseModal(null)} aria-label="Close preview" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100">
+                  <X size={18} />
+                </button>
               </div>
             </div>
-            <div className="flex gap-3 px-6 pb-6">
-              <button onClick={() => setEditMed(null)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={saveMedEdit} disabled={saving} className="flex-1 h-10 bg-brand text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 hover:bg-brand-dark transition-colors disabled:opacity-50">
-                {saving ? <Loader2 size={15} className="animate-spin" /> : <><Save size={14} /> Save</>}
+            <div className="p-6 bg-slate-100 flex items-center justify-center max-h-[70vh] overflow-auto">
+              {licenseModal.license.mime_type === 'application/pdf' ? (
+                <iframe src={licenseModal.signedUrl} title="Pharmacy license PDF" className="w-full h-[60vh] rounded-xl bg-white" />
+              ) : (
+                <img src={licenseModal.signedUrl} alt={`License for ${licenseModal.pharmacy.name}`} className="max-h-[60vh] w-auto rounded-xl shadow" />
+              )}
+            </div>
+            {licenseModal.pharmacy.status === 'pending' && (
+              <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-3 bg-white">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = licenseModal.pharmacy
+                    setLicenseModal(null)
+                    setConfirmState({ type: 'reject', pharmacy: p })
+                  }}
+                  className="h-10 px-4 rounded-xl border border-red-200 text-red-700 text-sm font-semibold hover:bg-red-50"
+                >
+                  Reject with Reason
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = licenseModal.pharmacy
+                    setLicenseModal(null)
+                    setConfirmState({ type: 'approve', pharmacy: p })
+                  }}
+                  className="h-10 px-5 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800"
+                >
+                  Approve Pharmacy
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* EDIT PHARMACY MODAL */}
+      {editPharm && (
+        <div className="fixed inset-0 z-[3000] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" onClick={() => !savingPharm && setEditPharm(null)}>
+          <form onSubmit={handleSavePharmacyEdit} className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4 my-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-lg text-slate-900">Edit Pharmacy Details</h2>
+              <button type="button" onClick={() => setEditPharm(null)} aria-label="Close" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100"><X size={16} /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Pharmacy Name *</label>
+                <input required value={editPharm.name} onChange={e => setEditPharm(ep => (ep ? { ...ep, name: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Owner Name *</label>
+                <input required value={editPharm.owner_name} onChange={e => setEditPharm(ep => (ep ? { ...ep, owner_name: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Phone *</label>
+                <input required value={editPharm.phone} onChange={e => setEditPharm(ep => (ep ? { ...ep, phone: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Area *</label>
+                <select value={editPharm.area} onChange={e => setEditPharm(ep => (ep ? { ...ep, area: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white">
+                  {ADDIS_AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Hours</label>
+                <input value={editPharm.hours} onChange={e => setEditPharm(ep => (ep ? { ...ep, hours: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Address *</label>
+                <input required value={editPharm.address} onChange={e => setEditPharm(ep => (ep ? { ...ep, address: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">EFDA License *</label>
+                <input required value={editPharm.license_number} onChange={e => setEditPharm(ep => (ep ? { ...ep, license_number: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm font-mono" />
+              </div>
+            </div>
+            <div className="flex gap-3 pt-2">
+              <button type="button" onClick={() => setEditPharm(null)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700">Cancel</button>
+              <button type="submit" disabled={savingPharm} className="flex-1 h-10 bg-emerald-700 text-white rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-1.5">
+                {savingPharm ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save Changes
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
-      {/* ADD PHARMACY MODAL */}
-      {showAddPharm && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 overflow-y-auto" onClick={() => setShowAddPharm(false)}>
-          <div className="bg-white rounded-2xl w-full max-w-lg my-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-              <h2 className="font-display font-bold text-lg text-gray-900">Add Pharmacy</h2>
-              <button onClick={() => setShowAddPharm(false)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100"><X size={16} /></button>
+      {/* ADD / EDIT MEDICINE MODAL */}
+      {medModal && (
+        <div className="fixed inset-0 z-[3000] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={() => !savingMed && setMedModal(null)}>
+          <form onSubmit={handleSaveMedicine} className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-lg text-slate-900">
+                {medModal.mode === 'add' ? 'Add Medicine to Catalog' : 'Edit Catalog Medicine'}
+              </h2>
+              <button type="button" onClick={() => setMedModal(null)} aria-label="Close" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100"><X size={16} /></button>
             </div>
-            <div className="p-6 grid grid-cols-2 gap-4">
-              {[
-                { key: 'name', label: 'Pharmacy Name *', col: 2 },
-                { key: 'owner_name', label: 'Owner Name *' },
-                { key: 'owner_email', label: 'Owner Email *' },
-                { key: 'phone', label: 'Phone' },
-                { key: 'hours', label: 'Hours (e.g. 8am–9pm)' },
-                { key: 'address', label: 'Street Address', col: 2 },
-                { key: 'license_number', label: 'EFDA License *', col: 2 },
-              ].map(f => (
-                <div key={f.key} className={f.col === 2 ? 'col-span-2' : ''}>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">{f.label}</label>
-                  <input value={(newPharm as any)[f.key] || ''} onChange={e => setNewPharm(p => ({ ...p, [f.key]: e.target.value }))}
-                    className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-brand" />
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Display / Brand Name *</label>
+                <input required value={medModal.data.name || ''} onChange={e => setMedModal(m => (m ? { ...m, data: { ...m.data, name: e.target.value } } : m))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Generic Name *</label>
+                <input required value={medModal.data.generic || ''} onChange={e => setMedModal(m => (m ? { ...m, data: { ...m.data, generic: e.target.value } } : m))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Strength</label>
+                  <input placeholder="e.g. 500mg" value={medModal.data.strength || ''} onChange={e => setMedModal(m => (m ? { ...m, data: { ...m.data, strength: e.target.value } } : m))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
                 </div>
-              ))}
-              <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Area</label>
-                <select value={newPharm.area} onChange={e => setNewPharm(p => ({ ...p, area: e.target.value }))}
-                  className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:border-brand">
-                  <option value="">Select...</option>
-                  {AREAS.map(a => <option key={a} value={a}>{a}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Initial Status</label>
-                <select value={newPharm.status} onChange={e => setNewPharm(p => ({ ...p, status: e.target.value as any }))}
-                  className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:border-brand">
-                  <option value="pending">Pending</option>
-                  <option value="active">Active</option>
-                </select>
-              </div>
-              <div className="col-span-2 flex items-center gap-2">
-                <input type="checkbox" id="newVerified" checked={!!newPharm.verified}
-                  onChange={e => setNewPharm(p => ({ ...p, verified: e.target.checked }))}
-                  className="w-4 h-4 accent-brand" />
-                <label htmlFor="newVerified" className="text-sm text-gray-700">Mark as Verified immediately</label>
-              </div>
-            </div>
-            <div className="flex gap-3 px-6 pb-6">
-              <button onClick={() => setShowAddPharm(false)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={addPharmacy} className="flex-1 h-10 bg-brand text-white rounded-xl text-sm font-semibold hover:bg-brand-dark transition-colors">Add Pharmacy</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ADD MEDICINE MODAL */}
-      {showAddMed && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setShowAddMed(false)}>
-          <div className="bg-white rounded-2xl w-full max-w-md" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-              <h2 className="font-display font-bold text-lg text-gray-900">Add to Master Catalog</h2>
-              <button onClick={() => setShowAddMed(false)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100"><X size={16} /></button>
-            </div>
-            <div className="p-6 space-y-4">
-              {[
-                { key: 'name', label: 'Brand Name (e.g. Amoxicillin 500mg) *' },
-                { key: 'generic', label: 'Generic Name (e.g. Amoxicillin) *' },
-                { key: 'description', label: 'Short Description' },
-              ].map(f => (
-                <div key={f.key}>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">{f.label}</label>
-                  <input value={(newMed as any)[f.key] || ''} onChange={e => setNewMed(m => ({ ...m, [f.key]: e.target.value }))}
-                    className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-brand" />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Dosage Form</label>
+                  <select value={medModal.data.dosage_form || 'Tablet'} onChange={e => setMedModal(m => (m ? { ...m, data: { ...m.data, dosage_form: e.target.value } } : m))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white">
+                    {DOSAGE_FORMS.map(df => <option key={df} value={df}>{df}</option>)}
+                  </select>
                 </div>
-              ))}
+              </div>
               <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1">Category</label>
-                <select value={newMed.category} onChange={e => setNewMed(m => ({ ...m, category: e.target.value }))}
-                  className="w-full h-9 px-3 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:border-brand">
-                  <option value="">Select category...</option>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                <select value={medModal.data.category || 'Other'} onChange={e => setMedModal(m => (m ? { ...m, data: { ...m.data, category: e.target.value } } : m))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white">
                   {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                  <option value="Other">Other</option>
                 </select>
               </div>
-              <div className="flex items-center gap-2">
-                <input type="checkbox" id="newRx" checked={!!newMed.requires_rx}
-                  onChange={e => setNewMed(m => ({ ...m, requires_rx: e.target.checked }))}
-                  className="w-4 h-4 accent-brand" />
-                <label htmlFor="newRx" className="text-sm text-gray-700">Requires Prescription (Rx)</label>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+                <textarea rows={2} value={medModal.data.description || ''} onChange={e => setMedModal(m => (m ? { ...m, data: { ...m.data, description: e.target.value } } : m))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
               </div>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={Boolean(medModal.data.requires_rx)} onChange={e => setMedModal(m => (m ? { ...m, data: { ...m.data, requires_rx: e.target.checked } } : m))} className="w-4 h-4 accent-emerald-700" />
+                Requires Prescription (Rx)
+              </label>
             </div>
-            <div className="flex gap-3 px-6 pb-6">
-              <button onClick={() => setShowAddMed(false)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={addMedicine} className="flex-1 h-10 bg-brand text-white rounded-xl text-sm font-semibold hover:bg-brand-dark transition-colors">Add to Catalog</button>
+            <div className="flex gap-3 pt-2">
+              <button type="button" onClick={() => setMedModal(null)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700">Cancel</button>
+              <button type="submit" disabled={savingMed} className="flex-1 h-10 bg-emerald-700 text-white rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-1.5">
+                {savingMed ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save Medicine
+              </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
-      {/* DELETE PHARMACY CONFIRM */}
-      {deletePharm !== null && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setDeletePharm(null)}>
-          <div className="bg-white rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
-            <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <Trash2 size={22} className="text-red-500" />
-            </div>
-            <h3 className="font-display font-bold text-gray-900 mb-2">Delete / Reject Pharmacy?</h3>
-            <p className="text-sm text-gray-500 mb-6">This action cannot be undone. The pharmacy will be permanently removed from MedMap.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setDeletePharm(null)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={() => deletePharmacy(deletePharm)} className="flex-1 h-10 bg-red-500 text-white rounded-xl text-sm font-semibold hover:bg-red-600 transition-colors">Delete</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* DELETE MEDICINE CONFIRM */}
-      {deleteMed !== null && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setDeleteMed(null)}>
-          <div className="bg-white rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
-            <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <Trash2 size={22} className="text-red-500" />
-            </div>
-            <h3 className="font-display font-bold text-gray-900 mb-2">Delete Medicine?</h3>
-            <p className="text-sm text-gray-500 mb-6">This will remove the medicine from the master catalog. All pharmacies will lose this medicine from their inventory.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setDeleteMed(null)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={() => deleteMedicine(deleteMed)} className="flex-1 h-10 bg-red-500 text-white rounded-xl text-sm font-semibold hover:bg-red-600 transition-colors">Delete</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* CONFIRMATION DIALOG */}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={
+          confirmState?.type === 'approve'
+            ? `Approve ${confirmState.pharmacy.name}?`
+            : confirmState?.type === 'reactivate'
+              ? `Reactivate ${confirmState.pharmacy.name}?`
+              : confirmState?.type === 'reject'
+                ? `Reject ${confirmState.pharmacy.name}?`
+                : confirmState?.type === 'suspend'
+                  ? `Suspend ${confirmState.pharmacy.name}?`
+                  : confirmState?.type === 'delete_pharm'
+                    ? `Delete ${confirmState.pharmacy.name}?`
+                    : confirmState?.type === 'delete_med'
+                      ? `Delete ${confirmState.medicine.name}?`
+                      : ''
+        }
+        description={
+          confirmState?.type === 'approve'
+            ? 'This pharmacy will be marked verified and its inventory will become visible in customer searches.'
+            : confirmState?.type === 'reactivate'
+              ? 'This pharmacy will be restored to approved status and appear in customer searches.'
+              : confirmState?.type === 'reject'
+                ? 'Provide a clear explanation so the pharmacy owner knows what to correct and resubmit.'
+                : confirmState?.type === 'suspend'
+                  ? 'Suspended pharmacies cannot manage inventory and are hidden from customer search results.'
+                  : confirmState?.type === 'delete_pharm'
+                    ? 'This permanently removes the pharmacy and all of its inventory records.'
+                    : confirmState?.type === 'delete_med'
+                      ? 'This removes the medicine from the master catalog and from all pharmacy inventories.'
+                      : ''
+        }
+        confirmLabel={
+          confirmState?.type === 'approve'
+            ? 'Approve Pharmacy'
+            : confirmState?.type === 'reactivate'
+              ? 'Reactivate'
+              : confirmState?.type === 'reject'
+                ? 'Reject Application'
+                : confirmState?.type === 'suspend'
+                  ? 'Suspend Pharmacy'
+                  : 'Delete'
+        }
+        variant={
+          confirmState?.type === 'approve' || confirmState?.type === 'reactivate'
+            ? 'primary'
+            : confirmState?.type === 'suspend'
+              ? 'warning'
+              : 'danger'
+        }
+        requireReason={confirmState?.type === 'reject'}
+        reasonLabel="Rejection Explanation"
+        reasonPlaceholder="e.g. Uploaded license image is blurry or EFDA license number does not match..."
+        loading={confirmLoading}
+        onConfirm={executeConfirmedAction}
+        onCancel={() => !confirmLoading && setConfirmState(null)}
+      />
     </>
   )
 }

@@ -1,180 +1,180 @@
 import Head from 'next/head'
-import { useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/router'
-import { Pill, Mail, Phone, ArrowRight, ShieldCheck, Loader2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Mail, Lock, Eye, EyeOff, Loader2, AlertCircle, ArrowRight, Building2 } from 'lucide-react'
 import toast from 'react-hot-toast'
-
-type Step = 'contact' | 'otp' | 'pending'
+import Navbar from '../../components/Navbar'
+import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { useAuth } from '../../lib/authContext'
 
 export default function PharmacyLogin() {
   const router = useRouter()
-  const [step, setStep] = useState<Step>('contact')
-  const [contact, setContact] = useState('')
-  const [otp, setOtp] = useState('')
+  const { user, profile, refreshAuth } = useAuth()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [showPass, setShowPass] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
-  // For demo: any active pharmacy email logs in with OTP "123456"
-  const DEMO_EMAILS = [
-    'tigist@bolepharmacy.et',
-    'dawit@kazanchisrx.et',
-    'meron@piassapharm.et',
-    'samuel@cmcpharmacy.et',
-    'abebe@megenagnapharm.et',
-    'yohannes@lebupharma.et',
-  ]
+  useEffect(() => {
+    if (user && profile) {
+      if (profile.role === 'pharmacy') {
+        router.replace('/pharmacy/dashboard')
+      } else if (profile.role === 'admin') {
+        router.replace('/admin/dashboard')
+      }
+    }
+  }, [user, profile, router])
 
-  const handleSendOTP = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setLoading(true)
-    await new Promise(r => setTimeout(r, 1200))
-    setLoading(false)
+    setError('')
 
-    const isPending = ['hiwot@gerjipharm.et', 'rahel@sarbet.et'].includes(contact.toLowerCase())
-    if (isPending) { setStep('pending'); return }
-
-    const isKnown = DEMO_EMAILS.includes(contact.toLowerCase())
-    if (!isKnown && !contact.includes('@')) {
-      toast.error('Please enter a valid email address')
+    if (!supabase || !isSupabaseConfigured) {
+      setError('Supabase is not configured. Please check environment variables.')
       return
     }
-    toast.success('OTP sent! (Demo: use 123456)')
-    setStep('otp')
-  }
 
-  const handleVerifyOTP = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setLoading(true)
-    await new Promise(r => setTimeout(r, 1000))
-    setLoading(false)
-    if (otp !== '123456') {
-      toast.error('Incorrect OTP. Demo code is 123456')
+    const trimmedEmail = email.trim().toLowerCase()
+    if (!trimmedEmail || !password) {
+      setError('Please enter your pharmacy account email and password.')
       return
     }
-    // Store session (in real app: JWT / Supabase session)
-    localStorage.setItem('medmap_pharmacy_email', contact)
-    const pharmId = DEMO_EMAILS.indexOf(contact.toLowerCase()) + 1
-    localStorage.setItem('medmap_pharmacy_id', String(pharmId || 1))
-    toast.success('Logged in!')
+
+    setLoading(true)
+    const { data, error: signInError } = await supabase.auth.signInWithPassword({
+      email: trimmedEmail,
+      password,
+    })
+
+    if (signInError || !data.session) {
+      setLoading(false)
+      setError(signInError?.message || 'Invalid email or password.')
+      return
+    }
+
+    const meRes = await fetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${data.session.access_token}` },
+    })
+
+    if (!meRes.ok) {
+      await supabase.auth.signOut()
+      setLoading(false)
+      setError('Unable to verify your pharmacy account. Please try again.')
+      return
+    }
+
+    const me = await meRes.json()
+    if (me.profile?.role !== 'pharmacy') {
+      await supabase.auth.signOut()
+      setLoading(false)
+      setError('This account is not registered as a pharmacy account.')
+      return
+    }
+
+    await refreshAuth()
+    setLoading(false)
+    toast.success('Signed in to Pharmacy Portal')
     router.push('/pharmacy/dashboard')
   }
 
   return (
     <>
-      <Head><title>Pharmacy Login — MedMap</title></Head>
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-md">
+      <Head>
+        <title>Pharmacy Login — MedMap</title>
+      </Head>
+      <div className="min-h-screen flex flex-col">
+        <Navbar subtitle="Pharmacy portal" />
 
-          {/* Logo */}
-          <div className="text-center mb-8">
-            <a href="/" className="inline-flex items-center gap-2 mb-6">
-              <div className="w-10 h-10 bg-brand rounded-xl flex items-center justify-center">
-                <Pill size={20} className="text-white" />
+        <main id="main-content" className="flex-1 flex items-center justify-center p-4 py-10">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-xl shadow-slate-900/5 p-6 sm:p-8">
+            <div className="mb-6">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-semibold mb-3">
+                <Building2 size={13} aria-hidden="true" /> Pharmacy Portal
               </div>
-              <span className="font-display font-bold text-2xl text-brand">MedMap</span>
-            </a>
-            <h1 className="font-display font-bold text-2xl text-gray-900 mb-1">Pharmacy Portal</h1>
-            <p className="text-gray-500 text-sm">Manage your inventory and reach more patients</p>
-          </div>
+              <h1 className="font-display font-extrabold text-2xl text-slate-900">Sign in to your pharmacy</h1>
+              <p className="text-sm text-slate-600 mt-1">Check your verification status or manage live inventory</p>
+            </div>
 
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
-
-            {step === 'contact' && (
-              <form onSubmit={handleSendOTP} className="space-y-5">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Email Address</label>
-                  <div className="relative">
-                    <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                    <input
-                      type="email"
-                      required
-                      value={contact}
-                      onChange={e => setContact(e.target.value)}
-                      placeholder="you@yourpharmacy.et"
-                      className="w-full h-11 pl-10 pr-4 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
-                    />
-                  </div>
-                  <p className="text-xs text-gray-400 mt-1.5">We'll send a one-time code to verify your identity</p>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading || !contact}
-                  className="w-full h-11 bg-brand text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:bg-brand-dark transition-colors disabled:opacity-50"
-                >
-                  {loading ? <Loader2 size={16} className="animate-spin" /> : <>Send OTP <ArrowRight size={15} /></>}
-                </button>
-
-                <div className="pt-2 border-t border-gray-100 text-center">
-                  <p className="text-xs text-gray-400">Not registered yet?</p>
-                  <a href="/pharmacy/register" className="text-sm font-medium text-brand hover:underline">Apply to join MedMap →</a>
-                </div>
-
-                {/* Demo hint */}
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
-                  <p className="text-xs text-amber-800 font-medium mb-1">Demo credentials</p>
-                  <p className="text-xs text-amber-700">Email: <code className="bg-amber-100 px-1 rounded">dawit@kazanchisrx.et</code></p>
-                  <p className="text-xs text-amber-700 mt-0.5">OTP: <code className="bg-amber-100 px-1 rounded">123456</code></p>
-                </div>
-              </form>
+            {error && (
+              <div role="alert" className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start gap-2.5">
+                <AlertCircle size={17} className="flex-shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
             )}
 
-            {step === 'otp' && (
-              <form onSubmit={handleVerifyOTP} className="space-y-5">
-                <div className="text-center mb-2">
-                  <div className="w-12 h-12 bg-brand-light rounded-xl flex items-center justify-center mx-auto mb-3">
-                    <ShieldCheck size={24} className="text-brand" />
-                  </div>
-                  <p className="text-sm text-gray-600">Enter the 6-digit code sent to</p>
-                  <p className="font-semibold text-gray-900 text-sm mt-0.5">{contact}</p>
-                </div>
-
-                <div>
+            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+              <div>
+                <label htmlFor="pharm-email" className="block text-sm font-semibold text-slate-700 mb-1.5">
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
                   <input
-                    type="text"
+                    id="pharm-email"
+                    type="email"
+                    autoComplete="email"
                     required
-                    maxLength={6}
-                    value={otp}
-                    onChange={e => setOtp(e.target.value.replace(/\D/g, ''))}
-                    placeholder="123456"
-                    className="w-full h-14 text-center text-2xl font-mono font-bold tracking-[0.4em] border border-gray-200 rounded-xl focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="owner@yourpharmacy.et"
+                    className="w-full h-11 pl-10 pr-4 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
                   />
                 </div>
-
-                <button
-                  type="submit"
-                  disabled={loading || otp.length !== 6}
-                  className="w-full h-11 bg-brand text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:bg-brand-dark transition-colors disabled:opacity-50"
-                >
-                  {loading ? <Loader2 size={16} className="animate-spin" /> : 'Verify & Login'}
-                </button>
-
-                <button type="button" onClick={() => setStep('contact')} className="w-full text-sm text-gray-500 hover:text-gray-700">
-                  ← Use different email
-                </button>
-              </form>
-            )}
-
-            {step === 'pending' && (
-              <div className="text-center py-4 space-y-4">
-                <div className="w-14 h-14 bg-amber-50 rounded-2xl flex items-center justify-center mx-auto">
-                  <ShieldCheck size={28} className="text-amber-600" />
-                </div>
-                <div>
-                  <h3 className="font-display font-semibold text-gray-900 mb-2">Application Under Review</h3>
-                  <p className="text-sm text-gray-500 leading-relaxed">
-                    Your pharmacy registration is pending admin approval. Our team will verify your EFDA license and contact you within 24–48 hours.
-                  </p>
-                </div>
-                <div className="bg-gray-50 rounded-xl p-4 text-left">
-                  <p className="text-xs font-medium text-gray-600 mb-1">Need help?</p>
-                  <p className="text-xs text-gray-500">Contact us at <a href="mailto:pharmacies@medmap.et" className="text-brand">pharmacies@medmap.et</a></p>
-                </div>
-                <button onClick={() => setStep('contact')} className="text-sm text-brand hover:underline">← Back to login</button>
               </div>
-            )}
 
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="pharm-password" className="block text-sm font-semibold text-slate-700">
+                    Password
+                  </label>
+                  <Link href="/auth/reset-password" className="text-xs font-semibold text-emerald-700 hover:underline">
+                    Forgot password?
+                  </Link>
+                </div>
+                <div className="relative">
+                  <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                  <input
+                    id="pharm-password"
+                    type={showPass ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full h-11 pl-10 pr-11 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass(s => !s)}
+                    aria-label={showPass ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full h-11 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              >
+                {loading ? <Loader2 size={16} className="animate-spin" /> : <>Sign In <ArrowRight size={15} /></>}
+              </button>
+            </form>
+
+            <div className="mt-6 pt-5 border-t border-slate-100 text-center space-y-2">
+              <p className="text-sm text-slate-600">
+                Need to register a new pharmacy?{' '}
+                <Link href="/pharmacy/register" className="font-semibold text-emerald-700 hover:underline">
+                  Apply to join MedMap
+                </Link>
+              </p>
+            </div>
           </div>
-        </div>
+        </main>
       </div>
     </>
   )

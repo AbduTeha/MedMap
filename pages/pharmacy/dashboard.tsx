@@ -1,427 +1,1343 @@
 import Head from 'next/head'
-import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Pill, Package, Plus, Pencil, Trash2, Search, LogOut,
-  CheckCircle, AlertCircle, XCircle, ChevronDown, Save,
-  BarChart3, Clock, X, Loader2
+  Package, Plus, Pencil, Trash2, Search, CheckCircle, AlertCircle, XCircle,
+  Save, BarChart3, Clock, X, Loader2, ShieldAlert, FileText, ExternalLink,
+  Upload, Building2, LocateFixed, RefreshCw, type LucideIcon
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
-import { MEDICINES, PHARMACIES, generateInventory, CATEGORIES, type Medicine, type Pharmacy, type InventoryItem, type StockStatus } from '../../lib/data'
+import Navbar from '../../components/Navbar'
+import ConfirmDialog from '../../components/ConfirmDialog'
+import { useAuth } from '../../lib/authContext'
+import { getAuthHeaders } from '../../lib/supabase'
+import { useUnsavedChanges } from '../../lib/useUnsavedChanges'
+import {
+  ADDIS_AREAS,
+  CATEGORIES,
+  formatLastUpdated,
+  type InventoryItem,
+  type Medicine,
+  type Pharmacy,
+  type StockStatus,
+} from '../../lib/data'
 
-type Tab = 'inventory' | 'analytics'
+type Tab = 'inventory' | 'analytics' | 'profile'
 
-const STATUS_CONFIG = {
-  available: { label: 'Available',    color: 'text-emerald-700', bg: 'bg-emerald-50', border: 'border-emerald-200', dot: 'bg-emerald-500' },
-  low:       { label: 'Low Stock',    color: 'text-amber-700',   bg: 'bg-amber-50',   border: 'border-amber-200',   dot: 'bg-amber-500' },
-  out:       { label: 'Out of Stock', color: 'text-red-700',     bg: 'bg-red-50',     border: 'border-red-200',     dot: 'bg-red-500' },
+interface InventoryWithMed extends InventoryItem {
+  medicine: Medicine
 }
 
 interface EditRow {
   medicine_id: number
+  quantity: number
   status: StockStatus
-  price: number
+  price: string
 }
 
-interface AddMedForm {
-  medicine_id: number
-  status: StockStatus
-  price: number
+const STATUS_CONFIG: Record<
+  StockStatus,
+  { label: string; color: string; bg: string; border: string; icon: LucideIcon }
+> = {
+  available: { label: 'In Stock', color: 'text-emerald-800', bg: 'bg-emerald-50', border: 'border-emerald-200', icon: CheckCircle },
+  low: { label: 'Low Stock', color: 'text-amber-800', bg: 'bg-amber-50', border: 'border-amber-200', icon: AlertCircle },
+  out: { label: 'Out of Stock', color: 'text-red-800', bg: 'bg-red-50', border: 'border-red-200', icon: XCircle },
 }
 
 export default function PharmacyDashboard() {
   const router = useRouter()
+  const { loading: authLoading, user, profile, pharmacy: authPharmacy, latestLicense, refreshAuth } = useAuth()
+
   const [pharmacy, setPharmacy] = useState<Pharmacy | null>(null)
-  const [inventory, setInventory] = useState<Record<number, InventoryItem>>({})
+  const [inventory, setInventory] = useState<InventoryWithMed[]>([])
+  const [catalog, setCatalog] = useState<Medicine[]>([])
+  const [loadingData, setLoadingData] = useState(true)
+  const [loadError, setLoadError] = useState('')
+
   const [tab, setTab] = useState<Tab>('inventory')
   const [search, setSearch] = useState('')
   const [filterCat, setFilterCat] = useState('All')
   const [filterStatus, setFilterStatus] = useState<StockStatus | 'all'>('all')
+
   const [editRow, setEditRow] = useState<EditRow | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
+
   const [showAddModal, setShowAddModal] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState<number | null>(null)
-  const [addForm, setAddForm] = useState<AddMedForm>({ medicine_id: 0, status: 'available', price: 100 })
-  const [saving, setSaving] = useState(false)
+  const [addForm, setAddForm] = useState<{ medicine_id: number; quantity: number; status: StockStatus; price: string }>({
+    medicine_id: 0,
+    quantity: 10,
+    status: 'available',
+    price: '',
+  })
+  const [adding, setAdding] = useState(false)
+
+  const [deleteTarget, setDeleteTarget] = useState<InventoryWithMed | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  // Profile editor state
+  const [profileForm, setProfileForm] = useState({
+    phone: '',
+    hours: '',
+    area: '',
+    address: '',
+    lat: '',
+    lng: '',
+  })
+  const [profileDirty, setProfileDirty] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+
+  // Resubmission state (for rejected pharmacies)
+  const [resubmitForm, setResubmitForm] = useState({
+    pharmacy_name: '',
+    phone: '',
+    area: '',
+    address: '',
+    hours: '',
+    license_number: '',
+    notes: '',
+  })
+  const [replacementFile, setReplacementFile] = useState<{ name: string; type: string; size: number; base64: string } | null>(null)
+  const [resubmitting, setResubmitting] = useState(false)
+  const resubmitFileRef = useRef<HTMLInputElement>(null)
+
+  const [previewLoading, setPreviewLoading] = useState(false)
+
+  useUnsavedChanges(Boolean(editRow) || profileDirty)
+
+  const loadInventory = useCallback(async () => {
+    setLoadingData(true)
+    setLoadError('')
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/pharmacy/inventory', { headers })
+      const data = await res.json()
+      if (!res.ok) {
+        setLoadError(data.error || 'Unable to load inventory.')
+        setLoadingData(false)
+        return
+      }
+      setPharmacy(data.pharmacy)
+      setInventory(data.inventory || [])
+      setCatalog(data.medicines || [])
+      setLoadingData(false)
+    } catch {
+      setLoadError('Network error while loading your inventory.')
+      setLoadingData(false)
+    }
+  }, [])
 
   useEffect(() => {
-    const pid = parseInt(localStorage.getItem('medmap_pharmacy_id') || '0')
-    if (!pid) { router.push('/pharmacy/login'); return }
-    const pharm = PHARMACIES.find(p => p.id === pid)
-    if (!pharm) { router.push('/pharmacy/login'); return }
-    setPharmacy(pharm)
-    const allInv = generateInventory()
-    setInventory(allInv[pid])
-  }, [router])
+    if (authLoading) return
+    if (!user) {
+      router.replace('/pharmacy/login')
+      return
+    }
+    if (profile?.role !== 'pharmacy') {
+      setLoadingData(false)
+      return
+    }
+    if (authPharmacy) {
+      setPharmacy(authPharmacy)
+      setProfileForm({
+        phone: authPharmacy.phone || '',
+        hours: authPharmacy.hours || '',
+        area: authPharmacy.area || '',
+        address: authPharmacy.address || '',
+        lat: authPharmacy.lat !== null && authPharmacy.lat !== undefined ? String(authPharmacy.lat) : '',
+        lng: authPharmacy.lng !== null && authPharmacy.lng !== undefined ? String(authPharmacy.lng) : '',
+      })
+      setResubmitForm({
+        pharmacy_name: authPharmacy.name || '',
+        phone: authPharmacy.phone || '',
+        area: authPharmacy.area || '',
+        address: authPharmacy.address || '',
+        hours: authPharmacy.hours || '',
+        license_number: authPharmacy.license_number || '',
+        notes: authPharmacy.notes || '',
+      })
+      if (authPharmacy.status === 'approved' && authPharmacy.verified) {
+        loadInventory()
+      } else {
+        setLoadingData(false)
+      }
+    } else {
+      setLoadingData(false)
+    }
+  }, [authLoading, user, profile, authPharmacy, router, loadInventory])
 
-  const inventoryList = Object.entries(inventory).map(([mid, inv]) => {
-    const med = MEDICINES.find(m => m.id === parseInt(mid))
-    return med ? { ...inv, medicine: med } : null
-  }).filter(Boolean) as (InventoryItem & { medicine: Medicine })[]
+  useEffect(() => {
+    if (!showAddModal) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !adding) setShowAddModal(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showAddModal, adding])
 
-  const filtered = inventoryList
-    .filter(item => {
-      const q = search.toLowerCase()
-      const matchSearch = !q || item.medicine.name.toLowerCase().includes(q) || item.medicine.generic.toLowerCase().includes(q)
-      const matchCat = filterCat === 'All' || item.medicine.category === filterCat
-      const matchStatus = filterStatus === 'all' || item.status === filterStatus
-      return matchSearch && matchCat && matchStatus
-    })
-    .sort((a, b) => a.medicine.name.localeCompare(b.medicine.name))
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return inventory
+      .filter(item => {
+        const matchSearch =
+          !q ||
+          item.medicine.name.toLowerCase().includes(q) ||
+          item.medicine.generic.toLowerCase().includes(q) ||
+          item.medicine.category.toLowerCase().includes(q)
+        const matchCat = filterCat === 'All' || item.medicine.category === filterCat
+        const matchStatus = filterStatus === 'all' || item.status === filterStatus
+        return matchSearch && matchCat && matchStatus
+      })
+      .sort((a, b) => a.medicine.name.localeCompare(b.medicine.name))
+  }, [inventory, search, filterCat, filterStatus])
 
-  const stats = {
-    total: inventoryList.length,
-    available: inventoryList.filter(i => i.status === 'available').length,
-    low: inventoryList.filter(i => i.status === 'low').length,
-    out: inventoryList.filter(i => i.status === 'out').length,
+  const stats = useMemo(
+    () => ({
+      total: inventory.length,
+      available: inventory.filter(i => i.status === 'available').length,
+      low: inventory.filter(i => i.status === 'low').length,
+      out: inventory.filter(i => i.status === 'out').length,
+    }),
+    [inventory]
+  )
+
+  const unaddedMedicines = useMemo(() => {
+    const existingIds = new Set(inventory.map(i => i.medicine_id))
+    return catalog.filter(m => !existingIds.has(m.id))
+  }, [catalog, inventory])
+
+  const handlePreviewLicense = async () => {
+    setPreviewLoading(true)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/pharmacy/license-url', { headers })
+      const data = await res.json()
+      if (!res.ok || !data.signedUrl) {
+        toast.error(data.error || 'Could not open license preview.')
+        setPreviewLoading(false)
+        return
+      }
+      window.open(data.signedUrl, '_blank', 'noopener,noreferrer')
+    } catch {
+      toast.error('Network error while generating preview link.')
+    } finally {
+      setPreviewLoading(false)
+    }
   }
 
   const handleSaveEdit = async () => {
     if (!editRow) return
-    setSaving(true)
-    await new Promise(r => setTimeout(r, 600))
-    setInventory(prev => ({
-      ...prev,
-      [editRow.medicine_id]: {
-        ...prev[editRow.medicine_id],
-        status: editRow.status,
-        price: editRow.price,
-        updated_at: new Date().toISOString(),
+    if (editRow.quantity < 0 || !Number.isInteger(editRow.quantity)) {
+      toast.error('Quantity must be a whole number of 0 or greater.')
+      return
+    }
+    if (editRow.price !== '' && Number(editRow.price) < 0) {
+      toast.error('Price cannot be negative.')
+      return
+    }
+
+    setSavingEdit(true)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/pharmacy/inventory', {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          medicine_id: editRow.medicine_id,
+          quantity: editRow.quantity,
+          status: editRow.quantity === 0 ? 'out' : editRow.status,
+          price: editRow.price === '' ? null : Number(editRow.price),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to save inventory update.')
+        setSavingEdit(false)
+        return
       }
-    }))
-    setSaving(false)
-    setEditRow(null)
-    toast.success('Inventory updated!')
+      setInventory(prev => prev.map(i => (i.medicine_id === editRow.medicine_id ? data.item : i)))
+      setEditRow(null)
+      toast.success('Inventory updated')
+    } catch {
+      toast.error('Network error while saving update.')
+    } finally {
+      setSavingEdit(false)
+    }
   }
 
-  const handleDelete = (mid: number) => {
-    setInventory(prev => { const n = { ...prev }; delete n[mid]; return n })
-    setShowDeleteConfirm(null)
-    toast.success('Medicine removed from your inventory')
-  }
+  const handleAddMedicine = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!addForm.medicine_id) {
+      toast.error('Please select a medicine.')
+      return
+    }
+    if (addForm.quantity < 0 || !Number.isInteger(addForm.quantity)) {
+      toast.error('Quantity must be 0 or greater.')
+      return
+    }
+    if (addForm.price !== '' && Number(addForm.price) < 0) {
+      toast.error('Price cannot be negative.')
+      return
+    }
 
-  const handleAdd = () => {
-    if (!addForm.medicine_id) { toast.error('Select a medicine'); return }
-    if (inventory[addForm.medicine_id]) { toast.error('Medicine already in inventory'); return }
-    setInventory(prev => ({
-      ...prev,
-      [addForm.medicine_id]: {
-        pharmacy_id: pharmacy!.id,
-        medicine_id: addForm.medicine_id,
-        status: addForm.status,
-        price: addForm.price,
-        updated_at: new Date().toISOString(),
+    setAdding(true)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/pharmacy/inventory', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          medicine_id: addForm.medicine_id,
+          quantity: addForm.quantity,
+          status: addForm.quantity === 0 ? 'out' : addForm.status,
+          price: addForm.price === '' ? null : Number(addForm.price),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Could not add medicine.')
+        setAdding(false)
+        return
       }
-    }))
-    setShowAddModal(false)
-    setAddForm({ medicine_id: 0, status: 'available', price: 100 })
-    toast.success('Medicine added to inventory!')
+      setInventory(prev => [data.item, ...prev])
+      setShowAddModal(false)
+      setAddForm({ medicine_id: 0, quantity: 10, status: 'available', price: '' })
+      toast.success('Medicine added to inventory')
+    } catch {
+      toast.error('Network error while adding medicine.')
+    } finally {
+      setAdding(false)
+    }
   }
 
-  const availableMedicines = MEDICINES.filter(m => !inventory[m.id])
-
-  const logout = () => {
-    localStorage.removeItem('medmap_pharmacy_email')
-    localStorage.removeItem('medmap_pharmacy_id')
-    router.push('/pharmacy/login')
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch(`/api/pharmacy/inventory?medicineId=${deleteTarget.medicine_id}`, {
+        method: 'DELETE',
+        headers,
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Could not remove medicine.')
+        setDeleting(false)
+        return
+      }
+      setInventory(prev => prev.filter(i => i.medicine_id !== deleteTarget.medicine_id))
+      setDeleteTarget(null)
+      toast.success('Medicine removed from inventory')
+    } catch {
+      toast.error('Network error while removing medicine.')
+    } finally {
+      setDeleting(false)
+    }
   }
 
-  if (!pharmacy) return <div className="min-h-screen bg-gray-50 flex items-center justify-center"><Loader2 size={24} className="animate-spin text-brand" /></div>
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingProfile(true)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/pharmacy/profile', {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: profileForm.phone.trim(),
+          hours: profileForm.hours.trim(),
+          area: profileForm.area,
+          address: profileForm.address.trim(),
+          lat: profileForm.lat === '' ? null : Number(profileForm.lat),
+          lng: profileForm.lng === '' ? null : Number(profileForm.lng),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to update profile.')
+        setSavingProfile(false)
+        return
+      }
+      setPharmacy(data.pharmacy)
+      setProfileDirty(false)
+      await refreshAuth()
+      toast.success('Pharmacy profile saved')
+    } catch {
+      toast.error('Network error while saving profile.')
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const handleReplacementFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) {
+      toast.error('Use JPG, PNG, WebP, or PDF.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('File must be 5 MB or smaller.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = String(reader.result || '')
+      setReplacementFile({
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        base64: result.includes(',') ? result.split(',')[1] : result,
+      })
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handleResubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setResubmitting(true)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/pharmacy/resubmit', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...resubmitForm,
+          license_file: replacementFile,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Could not resubmit application.')
+        setResubmitting(false)
+        return
+      }
+      toast.success('Application resubmitted for review!')
+      setReplacementFile(null)
+      await refreshAuth()
+    } catch {
+      toast.error('Network error while resubmitting.')
+    } finally {
+      setResubmitting(false)
+    }
+  }
+
+  if (authLoading || loadingData) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar subtitle="Pharmacy dashboard" />
+        <div className="flex-1 flex items-center justify-center">
+          <Loader2 size={28} className="animate-spin text-emerald-700" />
+        </div>
+      </div>
+    )
+  }
+
+  if (profile?.role !== 'pharmacy') {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar subtitle="Access restricted" />
+        <main id="main-content" className="flex-1 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-4">
+            <ShieldAlert size={36} className="text-red-600 mx-auto" />
+            <h1 className="font-display font-bold text-xl text-slate-900">Pharmacy Access Only</h1>
+            <p className="text-sm text-slate-600">
+              You are currently signed in as a <strong>{profile?.role || 'guest'}</strong>. Sign in with an approved pharmacy account to manage inventory.
+            </p>
+            <Link href="/" className="inline-flex h-10 px-5 items-center justify-center rounded-xl bg-emerald-700 text-white text-sm font-semibold">
+              Return to Medicine Search
+            </Link>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (!pharmacy) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar subtitle="Pharmacy dashboard" />
+        <main id="main-content" className="flex-1 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-4">
+            <Building2 size={36} className="text-slate-400 mx-auto" />
+            <h1 className="font-display font-bold text-xl text-slate-900">No Pharmacy Profile Found</h1>
+            <p className="text-sm text-slate-600">Complete the pharmacy registration form to submit your license for verification.</p>
+            <Link href="/pharmacy/register" className="inline-flex h-10 px-5 items-center justify-center rounded-xl bg-emerald-700 text-white text-sm font-semibold">
+              Register Pharmacy
+            </Link>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  // Non-approved application status views
+  if (pharmacy.status !== 'approved' || !pharmacy.verified) {
+    return (
+      <>
+        <Head><title>{pharmacy.name} — Application Status</title></Head>
+        <div className="min-h-screen flex flex-col">
+          <Navbar subtitle="Pharmacy application status" />
+          <main id="main-content" className="flex-1 py-10 px-4">
+            <div className="max-w-2xl mx-auto space-y-6">
+              {pharmacy.status === 'pending' && (
+                <div className="bg-white border border-amber-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-5">
+                  <div className="flex items-start gap-4">
+                    <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center flex-shrink-0">
+                      <Clock size={24} />
+                    </div>
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold mb-2">
+                        Status: Pending Verification
+                      </span>
+                      <h1 className="font-display font-extrabold text-2xl text-slate-900">{pharmacy.name}</h1>
+                      <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+                        Your pharmacy application and EFDA license are currently under review by an administrator. Inventory management will unlock automatically once approved.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-slate-50 rounded-2xl p-4 border border-slate-200">
+                    <div><span className="text-xs text-slate-500 block">License Number</span><span className="font-mono font-semibold text-slate-900">{pharmacy.license_number}</span></div>
+                    <div><span className="text-xs text-slate-500 block">Area & Address</span><span className="font-medium text-slate-900">{pharmacy.area} · {pharmacy.address}</span></div>
+                    <div><span className="text-xs text-slate-500 block">Submitted</span><span className="font-medium text-slate-900">{new Date(pharmacy.created_at).toLocaleDateString()}</span></div>
+                    <div>
+                      <span className="text-xs text-slate-500 block">Uploaded License</span>
+                      {latestLicense ? (
+                        <button
+                          type="button"
+                          onClick={handlePreviewLicense}
+                          disabled={previewLoading}
+                          className="text-xs font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1 mt-0.5"
+                        >
+                          <FileText size={13} /> {latestLicense.file_name} <ExternalLink size={11} />
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-500">Attached</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() => refreshAuth()}
+                      className="h-10 px-4 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2"
+                    >
+                      <RefreshCw size={14} /> Refresh Status
+                    </button>
+                    <Link href="/" className="h-10 px-4 rounded-xl bg-emerald-700 text-white text-sm font-semibold inline-flex items-center">
+                      Browse Public Search
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {pharmacy.status === 'suspended' && (
+                <div className="bg-white border border-red-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">
+                  <div className="flex items-start gap-4">
+                    <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-700 flex items-center justify-center flex-shrink-0">
+                      <ShieldAlert size={24} />
+                    </div>
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-800 text-xs font-semibold mb-2">
+                        Status: Suspended
+                      </span>
+                      <h1 className="font-display font-extrabold text-2xl text-slate-900">{pharmacy.name}</h1>
+                      <p className="text-sm text-slate-600 mt-1">
+                        This pharmacy account is currently suspended and hidden from customer search results.
+                      </p>
+                      {pharmacy.suspension_reason && (
+                        <div className="mt-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-900">
+                          <strong>Reason:</strong> {pharmacy.suspension_reason}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {pharmacy.status === 'rejected' && (
+                <div className="bg-white border border-red-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
+                  <div className="flex items-start gap-4">
+                    <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-700 flex items-center justify-center flex-shrink-0">
+                      <XCircle size={24} />
+                    </div>
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-800 text-xs font-semibold mb-2">
+                        Status: Rejected
+                      </span>
+                      <h1 className="font-display font-extrabold text-2xl text-slate-900">{pharmacy.name}</h1>
+                      <p className="text-sm text-slate-600 mt-1">
+                        Your pharmacy application was not approved. Review the administrator explanation below and resubmit corrected information or a clearer license document.
+                      </p>
+                      <div role="alert" className="mt-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-900">
+                        <strong>Rejection explanation:</strong> {pharmacy.rejection_reason || 'No reason provided.'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleResubmit} className="space-y-4 pt-4 border-t border-slate-100">
+                    <h2 className="font-display font-bold text-base text-slate-900">Update & Resubmit Application</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="re-name" className="block text-xs font-semibold text-slate-700 mb-1">Pharmacy Name *</label>
+                        <input id="re-name" required value={resubmitForm.pharmacy_name} onChange={e => setResubmitForm(f => ({ ...f, pharmacy_name: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+                      </div>
+                      <div>
+                        <label htmlFor="re-license" className="block text-xs font-semibold text-slate-700 mb-1">EFDA License Number *</label>
+                        <input id="re-license" required value={resubmitForm.license_number} onChange={e => setResubmitForm(f => ({ ...f, license_number: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm font-mono" />
+                      </div>
+                      <div>
+                        <label htmlFor="re-area" className="block text-xs font-semibold text-slate-700 mb-1">Area *</label>
+                        <select id="re-area" required value={resubmitForm.area} onChange={e => setResubmitForm(f => ({ ...f, area: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white">
+                          {ADDIS_AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="re-phone" className="block text-xs font-semibold text-slate-700 mb-1">Phone *</label>
+                        <input id="re-phone" required value={resubmitForm.phone} onChange={e => setResubmitForm(f => ({ ...f, phone: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="re-address" className="block text-xs font-semibold text-slate-700 mb-1">Street Address *</label>
+                      <input id="re-address" required value={resubmitForm.address} onChange={e => setResubmitForm(f => ({ ...f, address: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+                    </div>
+                    <div>
+                      <label htmlFor="re-file" className="block text-xs font-semibold text-slate-700 mb-1">Upload Replacement License (optional if previous file is valid)</label>
+                      <div className="flex items-center gap-3">
+                        <button type="button" onClick={() => resubmitFileRef.current?.click()} className="h-10 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2">
+                          <Upload size={14} /> {replacementFile ? replacementFile.name : 'Choose new file'}
+                        </button>
+                        {latestLicense && (
+                          <button type="button" onClick={handlePreviewLicense} className="text-xs font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1">
+                            View previous <ExternalLink size={12} />
+                          </button>
+                        )}
+                        <input ref={resubmitFileRef} id="re-file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={handleReplacementFile} className="sr-only" />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="re-notes" className="block text-xs font-semibold text-slate-700 mb-1">Response / Notes for Administrator</label>
+                      <textarea id="re-notes" rows={2} value={resubmitForm.notes} onChange={e => setResubmitForm(f => ({ ...f, notes: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+                    </div>
+                    <button type="submit" disabled={resubmitting} className="h-11 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50">
+                      {resubmitting ? <Loader2 size={15} className="animate-spin" /> : 'Resubmit for Approval'}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+          </main>
+        </div>
+      </>
+    )
+  }
 
   return (
     <>
-      <Head><title>{pharmacy.name} — MedMap Dashboard</title></Head>
-      <div className="min-h-screen bg-gray-50 flex flex-col">
+      <Head>
+        <title>{pharmacy.name} — MedMap Dashboard</title>
+      </Head>
+      <div className="min-h-screen flex flex-col">
+        <Navbar subtitle={pharmacy.name} />
 
-        {/* HEADER */}
-        <header className="bg-white border-b border-gray-200 px-6 h-16 flex items-center gap-4 sticky top-0 z-40">
-          <a href="/" className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-brand rounded-lg flex items-center justify-center">
-              <Pill size={15} className="text-white" />
+        <main id="main-content" className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="font-display font-extrabold text-xl text-slate-900">{pharmacy.name}</h1>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                  <CheckCircle size={12} /> Verified & Approved
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-1">
+                {pharmacy.area} · {pharmacy.address} · License <span className="font-mono">{pharmacy.license_number}</span>
+              </p>
             </div>
-            <span className="font-display font-bold text-brand hidden sm:block">MedMap</span>
-          </a>
-          <div className="h-6 w-px bg-gray-200" />
-          <div>
-            <span className="font-display font-semibold text-sm text-gray-900">{pharmacy.name}</span>
-            {pharmacy.verified && <span className="ml-2 text-xs text-brand">✓ Verified</span>}
-          </div>
-          <div className="ml-auto flex items-center gap-2">
-            <a href="/" className="h-8 px-3 rounded-lg text-xs font-medium text-gray-500 hover:text-gray-700 hover:bg-gray-100 transition-colors hidden sm:flex items-center">
-              View on Map
-            </a>
-            <button onClick={logout} className="h-8 px-3 rounded-lg text-xs font-medium text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors flex items-center gap-1.5">
-              <LogOut size={13} /> Logout
+            <button
+              type="button"
+              onClick={loadInventory}
+              className="h-9 px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+            >
+              <RefreshCw size={13} /> Refresh
             </button>
           </div>
-        </header>
 
-        <div className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+          {loadError && (
+            <div role="alert" className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between gap-3">
+              <span>{loadError}</span>
+              <button type="button" onClick={loadInventory} className="px-3 py-1.5 rounded-lg bg-red-100 font-semibold text-xs">Retry</button>
+            </div>
+          )}
 
           {/* STATS */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              { label: 'Total Medicines', value: stats.total, color: 'text-gray-900', bg: 'bg-white' },
-              { label: 'Available',       value: stats.available, color: 'text-emerald-700', bg: 'bg-emerald-50' },
-              { label: 'Low Stock',       value: stats.low,       color: 'text-amber-700',   bg: 'bg-amber-50' },
-              { label: 'Out of Stock',    value: stats.out,       color: 'text-red-700',     bg: 'bg-red-50' },
+              { label: 'Total Listed', value: stats.total, color: 'text-slate-900', bg: 'bg-white' },
+              { label: 'In Stock', value: stats.available, color: 'text-emerald-800', bg: 'bg-emerald-50' },
+              { label: 'Low Stock', value: stats.low, color: 'text-amber-800', bg: 'bg-amber-50' },
+              { label: 'Out of Stock', value: stats.out, color: 'text-red-800', bg: 'bg-red-50' },
             ].map(s => (
-              <div key={s.label} className={clsx('rounded-xl border border-gray-200 p-4', s.bg)}>
-                <p className="text-xs text-gray-500 mb-1">{s.label}</p>
-                <p className={clsx('font-display font-bold text-2xl', s.color)}>{s.value}</p>
+              <div key={s.label} className={clsx('rounded-2xl border border-slate-200 p-4', s.bg)}>
+                <p className="text-xs font-medium text-slate-600">{s.label}</p>
+                <p className={clsx('font-display font-extrabold text-2xl mt-1', s.color)}>{s.value}</p>
               </div>
             ))}
           </div>
 
           {/* TABS */}
-          <div className="flex items-center gap-1 border-b border-gray-200">
-            {(['inventory', 'analytics'] as Tab[]).map(t => (
-              <button key={t} onClick={() => setTab(t)}
-                className={clsx('h-10 px-4 text-sm font-medium capitalize border-b-2 transition-colors -mb-px',
-                  tab === t ? 'border-brand text-brand' : 'border-transparent text-gray-500 hover:text-gray-700')}>
-                {t === 'inventory' ? <><Package size={14} className="inline mr-1.5" />Inventory</> : <><BarChart3 size={14} className="inline mr-1.5" />Analytics</>}
-              </button>
-            ))}
+          <div role="tablist" aria-label="Pharmacy dashboard sections" className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto">
+            {[
+              { id: 'inventory' as Tab, label: 'Inventory', icon: Package },
+              { id: 'analytics' as Tab, label: 'Analytics', icon: BarChart3 },
+              { id: 'profile' as Tab, label: 'Profile & License', icon: Building2 },
+            ].map(t => {
+              const Icon = t.icon
+              return (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={clsx(
+                    'h-11 px-4 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap inline-flex items-center gap-2 -mb-px',
+                    tab === t.id
+                      ? 'border-emerald-700 text-emerald-800'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  )}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  {t.label}
+                </button>
+              )
+            })}
           </div>
 
+          {/* INVENTORY TAB */}
           {tab === 'inventory' && (
             <div className="space-y-4">
-              {/* Toolbar */}
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search medicines..."
-                    className="w-full h-9 pl-9 pr-4 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-brand bg-white transition-colors" />
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="relative flex-1">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                  <input
+                    aria-label="Search pharmacy inventory"
+                    value={search}
+                    onChange={e => setSearch(e.target.value)}
+                    placeholder="Search your inventory by brand or generic name..."
+                    className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-emerald-600"
+                  />
                 </div>
-                <select value={filterCat} onChange={e => setFilterCat(e.target.value)}
-                  className="h-9 px-3 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:border-brand">
-                  <option value="All">All Categories</option>
-                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-                <select value={filterStatus} onChange={e => setFilterStatus(e.target.value as StockStatus | 'all')}
-                  className="h-9 px-3 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:border-brand">
-                  <option value="all">All Status</option>
-                  <option value="available">Available</option>
-                  <option value="low">Low Stock</option>
-                  <option value="out">Out of Stock</option>
-                </select>
-                <button onClick={() => setShowAddModal(true)}
-                  className="h-9 px-4 bg-brand text-white rounded-xl text-sm font-semibold flex items-center gap-1.5 hover:bg-brand-dark transition-colors ml-auto">
-                  <Plus size={15} /> Add Medicine
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    aria-label="Filter by category"
+                    value={filterCat}
+                    onChange={e => setFilterCat(e.target.value)}
+                    className="h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-emerald-600"
+                  >
+                    <option value="All">All Categories</option>
+                    {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <select
+                    aria-label="Filter by stock status"
+                    value={filterStatus}
+                    onChange={e => setFilterStatus(e.target.value as StockStatus | 'all')}
+                    className="h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-emerald-600"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="available">In Stock</option>
+                    <option value="low">Low Stock</option>
+                    <option value="out">Out of Stock</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddModal(true)}
+                    className="h-10 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Plus size={16} /> Add Medicine
+                  </button>
+                </div>
               </div>
 
-              {/* Table */}
-              <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+              {/* Desktop Table */}
+              <div className="hidden md:block bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-gray-100 bg-gray-50">
-                      <th className="text-left px-4 py-3 font-semibold text-xs text-gray-500 uppercase tracking-wide">Medicine</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs text-gray-500 uppercase tracking-wide hidden md:table-cell">Category</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs text-gray-500 uppercase tracking-wide">Status</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs text-gray-500 uppercase tracking-wide">Price (ETB)</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs text-gray-500 uppercase tracking-wide hidden lg:table-cell">Last Updated</th>
-                      <th className="px-4 py-3" />
+                    <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th className="px-4 py-3">Medicine</th>
+                      <th className="px-4 py-3">Form & Strength</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Qty</th>
+                      <th className="px-4 py-3">Price (ETB)</th>
+                      <th className="px-4 py-3">Last Updated</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.length === 0 ? (
-                      <tr><td colSpan={6} className="text-center py-12 text-sm text-gray-400">No medicines match your filters</td></tr>
-                    ) : filtered.map(item => {
-                      const isEditing = editRow?.medicine_id === item.medicine_id
-                      const sc = STATUS_CONFIG[item.status]
-                      return (
-                        <tr key={item.medicine_id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50 transition-colors">
-                          <td className="px-4 py-3">
-                            <div className="font-medium text-gray-900">{item.medicine.name}</div>
-                            {item.medicine.requires_rx && <span className="text-[10px] bg-orange-50 text-orange-700 px-1.5 py-0.5 rounded font-medium">Rx</span>}
-                          </td>
-                          <td className="px-4 py-3 text-gray-500 text-xs hidden md:table-cell">{item.medicine.category}</td>
-                          <td className="px-4 py-3">
-                            {isEditing ? (
-                              <select value={editRow.status} onChange={e => setEditRow(r => r ? { ...r, status: e.target.value as StockStatus } : r)}
-                                className="h-8 px-2 border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-brand">
-                                <option value="available">Available</option>
-                                <option value="low">Low Stock</option>
-                                <option value="out">Out of Stock</option>
-                              </select>
-                            ) : (
-                              <span className={clsx('text-xs font-semibold px-2.5 py-1 rounded-lg', sc.bg, sc.color)}>
-                                <span className={clsx('w-1.5 h-1.5 rounded-full inline-block mr-1.5', sc.dot)} />
-                                {sc.label}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3">
-                            {isEditing ? (
-                              <input type="number" min={1} max={9999} value={editRow.price}
-                                onChange={e => setEditRow(r => r ? { ...r, price: parseInt(e.target.value) || r.price } : r)}
-                                className="h-8 w-24 px-2 border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-brand" />
-                            ) : (
-                              <span className="font-medium text-gray-700">{item.price}</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-gray-400 hidden lg:table-cell">
-                            {new Date(item.updated_at).toLocaleString('en-ET', { dateStyle: 'short', timeStyle: 'short' })}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center justify-end gap-1">
+                      <tr>
+                        <td colSpan={7} className="text-center py-12 text-slate-500">
+                          {inventory.length === 0
+                            ? 'Your inventory is empty. Click "Add Medicine" to publish available stock.'
+                            : 'No medicines match your current search or filters.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      filtered.map(item => {
+                        const isEditing = editRow?.medicine_id === item.medicine_id
+                        const sc = STATUS_CONFIG[item.status]
+                        const StatusIcon = sc.icon
+                        return (
+                          <tr key={item.medicine_id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-slate-900">{item.medicine.name}</div>
+                              <div className="text-xs text-slate-500">
+                                {item.medicine.generic} · {item.medicine.category}
+                                {item.medicine.requires_rx && (
+                                  <span className="ml-2 px-1.5 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-semibold">
+                                    Rx
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-600">
+                              {[item.medicine.dosage_form, item.medicine.strength].filter(Boolean).join(' · ') || '—'}
+                            </td>
+                            <td className="px-4 py-3">
                               {isEditing ? (
-                                <>
-                                  <button onClick={handleSaveEdit} disabled={saving}
-                                    className="h-7 px-3 bg-brand text-white rounded-lg text-xs font-semibold flex items-center gap-1 hover:bg-brand-dark transition-colors">
-                                    {saving ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />} Save
-                                  </button>
-                                  <button onClick={() => setEditRow(null)} className="h-7 px-2 border border-gray-200 rounded-lg text-xs text-gray-500 hover:bg-gray-100 transition-colors">
-                                    Cancel
-                                  </button>
-                                </>
+                                <select
+                                  aria-label="Stock status"
+                                  value={editRow.status}
+                                  onChange={e => {
+                                    const next = e.target.value as StockStatus
+                                    setEditRow(r =>
+                                      r
+                                        ? {
+                                            ...r,
+                                            status: next,
+                                            quantity: next === 'out' ? 0 : r.quantity === 0 ? 1 : r.quantity,
+                                          }
+                                        : r
+                                    )
+                                  }}
+                                  className="h-9 px-2 border border-slate-300 rounded-lg text-xs bg-white"
+                                >
+                                  <option value="available">In Stock</option>
+                                  <option value="low">Low Stock</option>
+                                  <option value="out">Out of Stock</option>
+                                </select>
                               ) : (
-                                <>
-                                  <button onClick={() => setEditRow({ medicine_id: item.medicine_id, status: item.status, price: item.price })}
-                                    className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-brand hover:bg-brand-light transition-colors">
-                                    <Pencil size={13} />
-                                  </button>
-                                  <button onClick={() => setShowDeleteConfirm(item.medicine_id)}
-                                    className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors">
-                                    <Trash2 size={13} />
-                                  </button>
-                                </>
+                                <span className={clsx('inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border', sc.bg, sc.color, sc.border)}>
+                                  <StatusIcon size={12} aria-hidden="true" />
+                                  {sc.label}
+                                </span>
                               )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
+                            </td>
+                            <td className="px-4 py-3">
+                              {isEditing ? (
+                                <input
+                                  aria-label="Quantity"
+                                  type="number"
+                                  min={0}
+                                  value={editRow.quantity}
+                                  onChange={e => {
+                                    const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
+                                    setEditRow(r =>
+                                      r
+                                        ? {
+                                            ...r,
+                                            quantity: qty,
+                                            status: qty === 0 ? 'out' : r.status === 'out' ? 'available' : r.status,
+                                          }
+                                        : r
+                                    )
+                                  }}
+                                  className="h-9 w-20 px-2 border border-slate-300 rounded-lg text-xs"
+                                />
+                              ) : (
+                                <span className="font-semibold text-slate-800">{item.quantity}</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              {isEditing ? (
+                                <input
+                                  aria-label="Price in ETB"
+                                  type="number"
+                                  min={0}
+                                  step="0.01"
+                                  placeholder="Optional"
+                                  value={editRow.price}
+                                  onChange={e => setEditRow(r => (r ? { ...r, price: e.target.value } : r))}
+                                  className="h-9 w-24 px-2 border border-slate-300 rounded-lg text-xs"
+                                />
+                              ) : (
+                                <span className="text-slate-700 font-medium">
+                                  {item.price !== null && item.price !== undefined ? `ETB ${item.price}` : 'Not listed'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-500" title={new Date(item.last_updated).toLocaleString()}>
+                              {formatLastUpdated(item.last_updated)}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                {isEditing ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={handleSaveEdit}
+                                      disabled={savingEdit}
+                                      className="h-8 px-3 bg-emerald-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                                    >
+                                      {savingEdit ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditRow(null)}
+                                      className="h-8 px-2.5 border border-slate-300 rounded-lg text-xs text-slate-700 hover:bg-slate-100"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      aria-label={`Edit ${item.medicine.name}`}
+                                      onClick={() =>
+                                        setEditRow({
+                                          medicine_id: item.medicine_id,
+                                          quantity: item.quantity,
+                                          status: item.status,
+                                          price: item.price !== null && item.price !== undefined ? String(item.price) : '',
+                                        })
+                                      }
+                                      className="w-8 h-8 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 inline-flex items-center justify-center"
+                                    >
+                                      <Pencil size={14} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove ${item.medicine.name}`}
+                                      onClick={() => setDeleteTarget(item)}
+                                      className="w-8 h-8 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 inline-flex items-center justify-center"
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
                   </tbody>
                 </table>
+              </div>
+
+              {/* Mobile Card View */}
+              <div className="md:hidden space-y-3">
+                {filtered.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+                    {inventory.length === 0 ? 'Your inventory is empty.' : 'No medicines match your filters.'}
+                  </div>
+                ) : (
+                  filtered.map(item => {
+                    const isEditing = editRow?.medicine_id === item.medicine_id
+                    const sc = STATUS_CONFIG[item.status]
+                    const StatusIcon = sc.icon
+                    return (
+                      <div key={item.medicine_id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h3 className="font-semibold text-slate-900">{item.medicine.name}</h3>
+                            <p className="text-xs text-slate-500">
+                              {item.medicine.generic} · {[item.medicine.dosage_form, item.medicine.strength].filter(Boolean).join(' ')}
+                            </p>
+                          </div>
+                          <span className={clsx('inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full border', sc.bg, sc.color, sc.border)}>
+                            <StatusIcon size={12} /> {sc.label}
+                          </span>
+                        </div>
+
+                        {isEditing ? (
+                          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+                            <div>
+                              <label className="text-[11px] font-semibold text-slate-600 block mb-1">Status</label>
+                              <select
+                                value={editRow.status}
+                                onChange={e => setEditRow(r => (r ? { ...r, status: e.target.value as StockStatus } : r))}
+                                className="w-full h-9 px-2 border border-slate-300 rounded-lg text-xs bg-white"
+                              >
+                                <option value="available">In Stock</option>
+                                <option value="low">Low</option>
+                                <option value="out">Out</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-semibold text-slate-600 block mb-1">Qty</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editRow.quantity}
+                                onChange={e => {
+                                  const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
+                                  setEditRow(r => (r ? { ...r, quantity: qty, status: qty === 0 ? 'out' : r.status } : r))
+                                }}
+                                className="w-full h-9 px-2 border border-slate-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-semibold text-slate-600 block mb-1">Price</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editRow.price}
+                                onChange={e => setEditRow(r => (r ? { ...r, price: e.target.value } : r))}
+                                className="w-full h-9 px-2 border border-slate-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div className="col-span-3 flex gap-2 mt-1">
+                              <button type="button" onClick={handleSaveEdit} disabled={savingEdit} className="flex-1 h-9 bg-emerald-700 text-white rounded-lg text-xs font-semibold">
+                                {savingEdit ? 'Saving...' : 'Save'}
+                              </button>
+                              <button type="button" onClick={() => setEditRow(null)} className="flex-1 h-9 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700">
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-600">
+                            <div className="flex gap-3">
+                              <span>Qty: <strong className="text-slate-900">{item.quantity}</strong></span>
+                              <span>Price: <strong className="text-slate-900">{item.price !== null ? `ETB ${item.price}` : 'N/A'}</strong></span>
+                              <span>{formatLastUpdated(item.last_updated)}</span>
+                            </div>
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                aria-label={`Edit ${item.medicine.name}`}
+                                onClick={() =>
+                                  setEditRow({
+                                    medicine_id: item.medicine_id,
+                                    quantity: item.quantity,
+                                    status: item.status,
+                                    price: item.price !== null && item.price !== undefined ? String(item.price) : '',
+                                  })
+                                }
+                                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${item.medicine.name}`}
+                                onClick={() => setDeleteTarget(item)}
+                                className="w-8 h-8 rounded-lg border border-red-200 flex items-center justify-center text-red-600"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
               </div>
             </div>
           )}
 
+          {/* ANALYTICS TAB */}
           {tab === 'analytics' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="bg-white border border-gray-200 rounded-xl p-5">
-                <h3 className="font-display font-semibold text-sm text-gray-700 mb-4">Stock Status Breakdown</h3>
-                <div className="space-y-3">
-                  {[
-                    { label: 'Available', value: stats.available, color: 'bg-emerald-500', max: stats.total },
-                    { label: 'Low Stock', value: stats.low,       color: 'bg-amber-500',   max: stats.total },
-                    { label: 'Out of Stock', value: stats.out,    color: 'bg-red-500',     max: stats.total },
-                  ].map(s => (
-                    <div key={s.label}>
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="text-gray-600">{s.label}</span>
-                        <span className="font-semibold text-gray-900">{s.value} ({Math.round(s.value / stats.total * 100)}%)</span>
-                      </div>
-                      <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                        <div className={clsx('h-full rounded-full transition-all', s.color)} style={{ width: `${s.value / s.max * 100}%` }} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                <h2 className="font-display font-bold text-sm text-slate-900 mb-4">Stock Status Breakdown</h2>
+                {stats.total === 0 ? (
+                  <p className="text-sm text-slate-500">Add medicines to your inventory to view stock analytics.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {[
+                      { label: 'In Stock', value: stats.available, color: 'bg-emerald-600' },
+                      { label: 'Low Stock', value: stats.low, color: 'bg-amber-500' },
+                      { label: 'Out of Stock', value: stats.out, color: 'bg-red-600' },
+                    ].map(s => {
+                      const pct = Math.round((s.value / stats.total) * 100)
+                      return (
+                        <div key={s.label}>
+                          <div className="flex justify-between text-xs mb-1">
+                            <span className="text-slate-700 font-medium">{s.label}</span>
+                            <span className="font-semibold text-slate-900">{s.value} ({pct}%)</span>
+                          </div>
+                          <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div className={clsx('h-full rounded-full', s.color)} style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
-              <div className="bg-white border border-gray-200 rounded-xl p-5">
-                <h3 className="font-display font-semibold text-sm text-gray-700 mb-4">By Category</h3>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                <h2 className="font-display font-bold text-sm text-slate-900 mb-4">Inventory by Category</h2>
                 <div className="space-y-2">
                   {CATEGORIES.map(cat => {
-                    const catItems = inventoryList.filter(i => i.medicine.category === cat)
-                    const avail = catItems.filter(i => i.status === 'available').length
+                    const items = inventory.filter(i => i.medicine.category === cat)
+                    if (items.length === 0) return null
+                    const avail = items.filter(i => i.status === 'available').length
                     return (
-                      <div key={cat} className="flex items-center justify-between text-xs">
-                        <span className="text-gray-600">{cat}</span>
-                        <div className="flex items-center gap-2">
-                          <span className="text-gray-400">{catItems.length} items</span>
-                          <span className="text-emerald-600 font-medium">{avail} available</span>
+                      <div key={cat} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-0">
+                        <span className="text-slate-700 font-medium">{cat}</span>
+                        <div className="flex gap-3">
+                          <span className="text-slate-500">{items.length} listed</span>
+                          <span className="text-emerald-700 font-semibold">{avail} in stock</span>
                         </div>
                       </div>
                     )
                   })}
-                </div>
-              </div>
-              <div className="bg-white border border-gray-200 rounded-xl p-5 sm:col-span-2">
-                <h3 className="font-display font-semibold text-sm text-gray-700 mb-1">Pharmacy Details</h3>
-                <p className="text-xs text-gray-400 mb-4">Your public profile on MedMap</p>
-                <div className="grid grid-cols-2 gap-3 text-sm">
-                  {[
-                    ['Pharmacy Name', pharmacy.name],
-                    ['Area', pharmacy.area],
-                    ['Phone', pharmacy.phone],
-                    ['Hours', pharmacy.hours],
-                    ['Address', pharmacy.address],
-                    ['EFDA License', pharmacy.license_number],
-                    ['Status', pharmacy.status],
-                    ['Verified', pharmacy.verified ? 'Yes ✓' : 'Pending'],
-                  ].map(([k, v]) => (
-                    <div key={k} className="bg-gray-50 rounded-lg p-3">
-                      <p className="text-xs text-gray-400 mb-0.5">{k}</p>
-                      <p className="font-medium text-gray-800 text-xs">{v}</p>
-                    </div>
-                  ))}
+                  {inventory.length === 0 && <p className="text-sm text-slate-500">No items listed yet.</p>}
                 </div>
               </div>
             </div>
           )}
-        </div>
+
+          {/* PROFILE & LICENSE TAB */}
+          {tab === 'profile' && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <form onSubmit={handleSaveProfile} className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+                <h2 className="font-display font-bold text-base text-slate-900">Public Pharmacy Profile</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="prof-phone" className="block text-xs font-semibold text-slate-700 mb-1">Phone *</label>
+                    <input
+                      id="prof-phone"
+                      required
+                      value={profileForm.phone}
+                      onChange={e => { setProfileForm(p => ({ ...p, phone: e.target.value })); setProfileDirty(true) }}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prof-hours" className="block text-xs font-semibold text-slate-700 mb-1">Operating Hours *</label>
+                    <input
+                      id="prof-hours"
+                      required
+                      value={profileForm.hours}
+                      onChange={e => { setProfileForm(p => ({ ...p, hours: e.target.value })); setProfileDirty(true) }}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prof-area" className="block text-xs font-semibold text-slate-700 mb-1">Area *</label>
+                    <select
+                      id="prof-area"
+                      value={profileForm.area}
+                      onChange={e => { setProfileForm(p => ({ ...p, area: e.target.value })); setProfileDirty(true) }}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+                    >
+                      {ADDIS_AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="prof-address" className="block text-xs font-semibold text-slate-700 mb-1">Address *</label>
+                    <input
+                      id="prof-address"
+                      required
+                      value={profileForm.address}
+                      onChange={e => { setProfileForm(p => ({ ...p, address: e.target.value })); setProfileDirty(true) }}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prof-lat" className="block text-xs font-semibold text-slate-700 mb-1">Latitude</label>
+                    <input
+                      id="prof-lat"
+                      type="number"
+                      step="any"
+                      value={profileForm.lat}
+                      onChange={e => { setProfileForm(p => ({ ...p, lat: e.target.value })); setProfileDirty(true) }}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prof-lng" className="block text-xs font-semibold text-slate-700 mb-1">Longitude</label>
+                    <input
+                      id="prof-lng"
+                      type="number"
+                      step="any"
+                      value={profileForm.lng}
+                      onChange={e => { setProfileForm(p => ({ ...p, lng: e.target.value })); setProfileDirty(true) }}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.geolocation?.getCurrentPosition(pos => {
+                        setProfileForm(p => ({ ...p, lat: pos.coords.latitude.toFixed(6), lng: pos.coords.longitude.toFixed(6) }))
+                        setProfileDirty(true)
+                      })
+                    }}
+                    className="h-9 px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                  >
+                    <LocateFixed size={13} /> Update from GPS
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="h-10 px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {savingProfile ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save Profile
+                  </button>
+                </div>
+              </form>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+                <h2 className="font-display font-bold text-base text-slate-900">Verification & License</h2>
+                <div className="space-y-2 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Status</span>
+                    <span className="font-semibold text-emerald-700 capitalize">{pharmacy.status}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">EFDA License</span>
+                    <span className="font-mono text-xs font-semibold text-slate-900">{pharmacy.license_number}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Owner</span>
+                    <span className="font-medium text-slate-900">{pharmacy.owner_name}</span>
+                  </div>
+                </div>
+                {latestLicense && (
+                  <button
+                    type="button"
+                    onClick={handlePreviewLicense}
+                    disabled={previewLoading}
+                    className="w-full h-10 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center justify-center gap-2"
+                  >
+                    {previewLoading ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
+                    View Verified License <ExternalLink size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
       </div>
 
       {/* ADD MEDICINE MODAL */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setShowAddModal(false)}>
-          <div className="bg-white rounded-2xl w-full max-w-md p-6" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="font-display font-bold text-lg text-gray-900">Add Medicine</h2>
-              <button onClick={() => setShowAddModal(false)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100"><X size={16} /></button>
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[3000] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-med-title"
+          onClick={() => !adding && setShowAddModal(false)}
+        >
+          <form onSubmit={handleAddMedicine} className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 id="add-med-title" className="font-display font-bold text-lg text-slate-900">Add Medicine to Inventory</h2>
+              <button type="button" onClick={() => setShowAddModal(false)} aria-label="Close modal" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100">
+                <X size={16} />
+              </button>
             </div>
-            <div className="space-y-4">
+
+            <div>
+              <label htmlFor="add-med-select" className="block text-sm font-semibold text-slate-700 mb-1.5">Medicine *</label>
+              <select
+                id="add-med-select"
+                required
+                value={addForm.medicine_id}
+                onChange={e => setAddForm(f => ({ ...f, medicine_id: Number(e.target.value) }))}
+                className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+              >
+                <option value={0}>Select a medicine...</option>
+                {unaddedMedicines.map(m => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.generic} · {m.dosage_form})
+                  </option>
+                ))}
+              </select>
+              {unaddedMedicines.length === 0 && (
+                <p className="text-xs text-slate-500 mt-1">All catalog medicines are already in your inventory.</p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Medicine *</label>
-                <select value={addForm.medicine_id} onChange={e => setAddForm(f => ({ ...f, medicine_id: parseInt(e.target.value) }))}
-                  className="w-full h-10 px-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-brand bg-white">
-                  <option value={0}>Select a medicine...</option>
-                  {availableMedicines.map(m => <option key={m.id} value={m.id}>{m.name} ({m.category})</option>)}
-                </select>
-                {availableMedicines.length === 0 && <p className="text-xs text-gray-400 mt-1">All medicines are already in your inventory</p>}
+                <label htmlFor="add-qty" className="block text-sm font-semibold text-slate-700 mb-1.5">Quantity *</label>
+                <input
+                  id="add-qty"
+                  type="number"
+                  min={0}
+                  required
+                  value={addForm.quantity}
+                  onChange={e => {
+                    const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
+                    setAddForm(f => ({ ...f, quantity: qty, status: qty === 0 ? 'out' : f.status === 'out' ? 'available' : f.status }))
+                  }}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Initial Stock Status</label>
-                <select value={addForm.status} onChange={e => setAddForm(f => ({ ...f, status: e.target.value as StockStatus }))}
-                  className="w-full h-10 px-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-brand bg-white">
-                  <option value="available">Available</option>
+                <label htmlFor="add-status" className="block text-sm font-semibold text-slate-700 mb-1.5">Availability Status *</label>
+                <select
+                  id="add-status"
+                  value={addForm.status}
+                  onChange={e => {
+                    const status = e.target.value as StockStatus
+                    setAddForm(f => ({ ...f, status, quantity: status === 'out' ? 0 : f.quantity === 0 ? 1 : f.quantity }))
+                  }}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+                >
+                  <option value="available">In Stock</option>
                   <option value="low">Low Stock</option>
                   <option value="out">Out of Stock</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Price (ETB)</label>
-                <input type="number" min={1} value={addForm.price} onChange={e => setAddForm(f => ({ ...f, price: parseInt(e.target.value) || 0 }))}
-                  className="w-full h-10 px-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-brand" />
-              </div>
             </div>
-            <div className="flex gap-3 mt-6">
-              <button onClick={() => setShowAddModal(false)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={handleAdd} className="flex-1 h-10 bg-brand text-white rounded-xl text-sm font-semibold hover:bg-brand-dark transition-colors">Add Medicine</button>
+
+            <div>
+              <label htmlFor="add-price" className="block text-sm font-semibold text-slate-700 mb-1.5">Price in ETB (optional)</label>
+              <input
+                id="add-price"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="Leave blank if price varies"
+                value={addForm.price}
+                onChange={e => setAddForm(f => ({ ...f, price: e.target.value }))}
+                className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+              />
             </div>
-          </div>
+
+            <div className="flex gap-3 pt-2">
+              <button type="button" onClick={() => setShowAddModal(false)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button type="submit" disabled={adding || unaddedMedicines.length === 0} className="flex-1 h-10 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-semibold disabled:opacity-50 inline-flex items-center justify-center gap-2">
+                {adding && <Loader2 size={14} className="animate-spin" />} Add Medicine
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
-      {/* DELETE CONFIRM */}
-      {showDeleteConfirm !== null && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setShowDeleteConfirm(null)}>
-          <div className="bg-white rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
-            <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <Trash2 size={22} className="text-red-500" />
-            </div>
-            <h3 className="font-display font-bold text-gray-900 mb-2">Remove Medicine?</h3>
-            <p className="text-sm text-gray-500 mb-6">This medicine will be removed from your public inventory and will no longer appear in search results for your pharmacy.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setShowDeleteConfirm(null)} className="flex-1 h-10 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-              <button onClick={() => handleDelete(showDeleteConfirm)} className="flex-1 h-10 bg-red-500 text-white rounded-xl text-sm font-semibold hover:bg-red-600 transition-colors">Remove</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Remove medicine from inventory?"
+        description={`Remove "${deleteTarget?.medicine.name}" from ${pharmacy.name}? Customers will no longer see it listed for your pharmacy.`}
+        confirmLabel="Remove"
+        loading={deleting}
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
     </>
   )
 }
