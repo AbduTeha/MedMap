@@ -482,3 +482,9 @@ create policy "Admins manage license files" on storage.objects
 select setval(pg_get_serial_sequence('public.medicines', 'id'), coalesce((select max(id) from public.medicines), 1));
 select setval(pg_get_serial_sequence('public.pharmacies', 'id'), coalesce((select max(id) from public.pharmacies), 1));
 select setval(pg_get_serial_sequence('public.pharmacy_inventory', 'id'), coalesce((select max(id) from public.pharmacy_inventory), 1));
+
+-- 11. SCHEMA & TABLE GRANTS (required for Supabase API roles)
+grant usage on schema public to anon, authenticated, service_role;
+grant select on public.medicines, public.pharmacies, public.pharmacy_inventory to anon;
+grant select, insert, update, delete on all tables in schema public to authenticated, service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
