@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { useState } from 'react'
-import { Pill, Menu, X, Building2, ShieldCheck, User, LogOut, Search } from 'lucide-react'
+import { Pill, Menu, X, Building2, ShieldCheck, User, LogOut, Search, HelpCircle } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuth } from '../lib/authContext'
 
@@ -23,6 +23,7 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
 
   const navLinks = [
     { href: '/', label: 'Find Medicines', icon: Search, active: router.pathname === '/' },
+    { href: '/help', label: 'Help & FAQ', icon: HelpCircle, active: router.pathname === '/help' },
     ...(profile?.role === 'pharmacy'
       ? [{ href: '/pharmacy/dashboard', label: 'Pharmacy Dashboard', icon: Building2, active: router.pathname.startsWith('/pharmacy') }]
       : [{ href: '/pharmacy/login', label: 'Pharmacy Portal', icon: Building2, active: router.pathname.startsWith('/pharmacy') }]),

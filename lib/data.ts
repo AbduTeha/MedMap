@@ -90,6 +90,26 @@ export interface AdminAuditLog {
   created_at: string
 }
 
+export type ReportReason = 'out_of_stock' | 'wrong_price' | 'wrong_hours' | 'other'
+export type ReportStatus = 'open' | 'resolved' | 'dismissed'
+
+export interface InventoryReport {
+  id: number
+  pharmacy_id: number
+  medicine_id: number | null
+  reported_by: string | null
+  reporter_email: string | null
+  reason: ReportReason
+  details: string | null
+  status: ReportStatus
+  resolution_note: string | null
+  resolved_by: string | null
+  resolved_at: string | null
+  created_at: string
+  pharmacy?: { id: number; name: string; area: string }
+  medicine?: { id: number; name: string; generic: string }
+}
+
 export const ADDIS_AREAS = [
   'Bole',
   'Bole Atlas',

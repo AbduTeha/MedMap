@@ -17,6 +17,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     { data: profiles, error: prErr },
     { data: inventory, error: iErr },
     { data: auditLogs, error: aErr },
+    { data: reports },
   ] = await Promise.all([
     ctx.admin.from('pharmacies').select('*').order('created_at', { ascending: false }),
     ctx.admin.from('pharmacy_licenses').select('*').order('created_at', { ascending: false }),
@@ -28,6 +29,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .order('last_updated', { ascending: false })
       .limit(200),
     ctx.admin.from('admin_audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
+    ctx.admin
+      .from('inventory_reports')
+      .select('*, pharmacy:pharmacies(id, name, area), medicine:medicines(id, name, generic)')
+      .order('created_at', { ascending: false })
+      .limit(100),
   ])
 
   if (pErr || lErr || mErr || prErr || iErr || aErr) {
@@ -41,5 +47,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     profiles: profiles || [],
     inventory: inventory || [],
     auditLogs: auditLogs || [],
+    reports: reports || [],
   })
 }

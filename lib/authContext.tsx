@@ -1,6 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import toast from 'react-hot-toast'
 import { getAuthHeaders, isSupabaseConfigured, supabase } from './supabase'
 import type { Pharmacy, PharmacyLicense, Profile } from './data'
+
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000 // 30 minutes
 
 interface AuthState {
   loading: boolean
@@ -107,6 +110,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearState()
     setSessionError(null)
   }, [clearState])
+
+  // Automatically sign out after 30 minutes of inactivity when logged in
+  useEffect(() => {
+    if (!user || !supabase) return
+    let timer: ReturnType<typeof setTimeout>
+    const resetTimer = () => {
+      clearTimeout(timer)
+      timer = setTimeout(async () => {
+        await supabase?.auth.signOut()
+        clearState()
+        setSessionError('You were signed out due to 30 minutes of inactivity.')
+        toast.error('Session timed out due to inactivity. Please sign in again.')
+      }, INACTIVITY_TIMEOUT_MS)
+    }
+
+    const events = ['mousedown', 'keydown', 'scroll', 'touchstart']
+    events.forEach(ev => window.addEventListener(ev, resetTimer, { passive: true }))
+    resetTimer()
+
+    return () => {
+      clearTimeout(timer)
+      events.forEach(ev => window.removeEventListener(ev, resetTimer))
+    }
+  }, [user, clearState])
 
   return (
     <AuthContext.Provider

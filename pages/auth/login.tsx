@@ -16,6 +16,7 @@ export default function CustomerLogin() {
   const [showPass, setShowPass] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({})
 
   useEffect(() => {
     if (user && profile) {
@@ -28,6 +29,7 @@ export default function CustomerLogin() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    setFieldErrors({})
 
     if (!supabase || !isSupabaseConfigured) {
       setError('Supabase authentication is not configured. Please check environment variables.')
@@ -35,8 +37,15 @@ export default function CustomerLogin() {
     }
 
     const trimmedEmail = email.trim().toLowerCase()
-    if (!trimmedEmail || !password) {
-      setError('Please enter both your email address and password.')
+    const nextFieldErrors: { email?: string; password?: string } = {}
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextFieldErrors.email = 'Enter a valid email address, for example, name@example.com.'
+    }
+    if (!password) {
+      nextFieldErrors.password = 'Password is required.'
+    }
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors)
       return
     }
 
@@ -48,7 +57,7 @@ export default function CustomerLogin() {
 
     if (signInError) {
       setLoading(false)
-      setError(signInError.message || 'Invalid email or password.')
+      setError('The email or password is incorrect. Please try again.')
       return
     }
 
@@ -92,12 +101,20 @@ export default function CustomerLogin() {
                     type="email"
                     autoComplete="email"
                     required
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'customer-email-err' : undefined}
                     value={email}
-                    onChange={e => setEmail(e.target.value)}
+                    onChange={e => {
+                      setEmail(e.target.value)
+                      if (fieldErrors.email) setFieldErrors(fe => ({ ...fe, email: undefined }))
+                    }}
                     placeholder="you@example.com"
                     className="w-full h-11 pl-10 pr-4 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
                   />
                 </div>
+                {fieldErrors.email && (
+                  <p id="customer-email-err" className="text-xs text-red-600 mt-1">{fieldErrors.email}</p>
+                )}
               </div>
 
               <div>
@@ -116,8 +133,13 @@ export default function CustomerLogin() {
                     type={showPass ? 'text' : 'password'}
                     autoComplete="current-password"
                     required
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'customer-password-err' : undefined}
                     value={password}
-                    onChange={e => setPassword(e.target.value)}
+                    onChange={e => {
+                      setPassword(e.target.value)
+                      if (fieldErrors.password) setFieldErrors(fe => ({ ...fe, password: undefined }))
+                    }}
                     placeholder="Enter your password"
                     className="w-full h-11 pl-10 pr-11 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
                   />
@@ -130,6 +152,9 @@ export default function CustomerLogin() {
                     {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
+                {fieldErrors.password && (
+                  <p id="customer-password-err" className="text-xs text-red-600 mt-1">{fieldErrors.password}</p>
+                )}
               </div>
 
               <button

@@ -3,8 +3,10 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, MapPin, Clock, Phone, Navigation, CheckCircle, AlertCircle, XCircle,
-  HelpCircle, X, Loader2, LocateFixed, Info, List, Map as MapIcon, ShieldCheck, type LucideIcon
+  HelpCircle, X, Loader2, LocateFixed, Info, List, Map as MapIcon, ShieldCheck,
+  Star, History, Flag, type LucideIcon
 } from 'lucide-react'
+import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import Navbar from '../components/Navbar'
 import type { MapPharmacyItem } from '../components/MapView'
@@ -16,9 +18,10 @@ import {
   isInventoryStale,
   type DisplayStockStatus,
   type Medicine,
+  type ReportReason,
   type StockStatus,
 } from '../lib/data'
-import { isSupabaseConfigured } from '../lib/supabase'
+import { getAuthHeaders, isSupabaseConfigured } from '../lib/supabase'
 
 const MapView = dynamic(() => import('../components/MapView'), {
   ssr: false,
@@ -26,7 +29,7 @@ const MapView = dynamic(() => import('../components/MapView'), {
 })
 
 type FilterType = 'all' | DisplayStockStatus
-type SortType = 'distance' | 'price'
+type SortType = 'distance' | 'price' | 'name'
 
 interface SearchPharmacyRow {
   id: number
@@ -61,9 +64,18 @@ const STATUS_CONFIG: Record<
 export default function Home() {
   const [query, setQuery] = useState('')
   const [suggestions, setSuggestions] = useState<Medicine[]>([])
+  const [fuzzySuggestions, setFuzzySuggestions] = useState<Medicine[]>([])
   const [showAC, setShowAC] = useState(false)
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1)
   const [loadingSuggestions, setLoadingSuggestions] = useState(false)
+
+  const [favorites, setFavorites] = useState<Medicine[]>([])
+  const [recentSearches, setRecentSearches] = useState<Medicine[]>([])
+
+  const [reportTarget, setReportTarget] = useState<MapPharmacyItem | null>(null)
+  const [reportReason, setReportReason] = useState<ReportReason>('out_of_stock')
+  const [reportDetails, setReportDetails] = useState('')
+  const [submittingReport, setSubmittingReport] = useState(false)
 
   const [quickPicks, setQuickPicks] = useState<Medicine[]>([])
   const [platformStats, setPlatformStats] = useState({ approvedPharmacies: 0, medicinesCount: 0 })
@@ -114,11 +126,24 @@ export default function Home() {
     }
   }, [])
 
+  // Load saved favorites & search history
+  useEffect(() => {
+    try {
+      const favRaw = localStorage.getItem('medmap_favorites')
+      if (favRaw) setFavorites(JSON.parse(favRaw))
+      const histRaw = localStorage.getItem('medmap_history')
+      if (histRaw) setRecentSearches(JSON.parse(histRaw))
+    } catch {
+      // Ignore storage errors
+    }
+  }, [])
+
   // Debounced medicine autocomplete
   useEffect(() => {
     const cleaned = query.trim().replace(/\s+/g, ' ')
     if (cleaned.length < 2 || (selectedMed && cleaned === selectedMed.name)) {
       setSuggestions([])
+      setFuzzySuggestions([])
       setShowAC(false)
       setActiveSuggestionIdx(-1)
       return
@@ -131,7 +156,8 @@ export default function Home() {
         const data = await res.json()
         if (res.ok) {
           setSuggestions(data.medicines || [])
-          setShowAC((data.medicines || []).length > 0)
+          setFuzzySuggestions(data.fuzzySuggestions || [])
+          setShowAC(true)
           setActiveSuggestionIdx(-1)
         }
       } catch {
@@ -159,11 +185,22 @@ export default function Home() {
     setSelectedMed(med)
     setQuery(med.name)
     setShowAC(false)
+    setFuzzySuggestions([])
     setFilterStatus('all')
     setFilterArea('All')
     setSelectedPharmId(null)
     setSearchError('')
     setLoadingResults(true)
+
+    setRecentSearches(prev => {
+      const next = [med, ...prev.filter(item => item.id !== med.id)].slice(0, 6)
+      try {
+        localStorage.setItem('medmap_history', JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+      return next
+    })
 
     try {
       const res = await fetch(`/api/search?medicineId=${med.id}`)
@@ -176,12 +213,67 @@ export default function Home() {
       }
       setRawResults(data.results || [])
     } catch {
-      setSearchError('Network error while checking pharmacy inventory. Please retry.')
+      setSearchError('We couldn’t connect. Check your internet connection and try again.')
       setRawResults([])
     } finally {
       setLoadingResults(false)
     }
   }, [])
+
+  const toggleFavorite = (med: Medicine) => {
+    setFavorites(prev => {
+      const exists = prev.some(f => f.id === med.id)
+      const next = exists ? prev.filter(f => f.id !== med.id) : [med, ...prev]
+      try {
+        localStorage.setItem('medmap_favorites', JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+      toast.success(exists ? `Removed ${med.name} from favorites` : `Saved ${med.name} to favorites`)
+      return next
+    })
+  }
+
+  const clearHistory = () => {
+    setRecentSearches([])
+    try {
+      localStorage.removeItem('medmap_history')
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const submitReport = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!reportTarget) return
+    setSubmittingReport(true)
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/reports', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          pharmacy_id: reportTarget.id,
+          medicine_id: selectedMed?.id ?? null,
+          reason: reportReason,
+          details: reportDetails.trim() || null,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Unable to submit report.')
+        setSubmittingReport(false)
+        return
+      }
+      toast.success(data.message || 'Report submitted. Thank you!')
+      setReportTarget(null)
+      setReportDetails('')
+    } catch {
+      toast.error('We couldn’t connect. Check your internet connection and try again.')
+    } finally {
+      setSubmittingReport(false)
+    }
+  }
 
   const clearSearch = () => {
     setQuery('')
@@ -250,6 +342,9 @@ export default function Home() {
       .filter(r => (filterStatus === 'all' ? true : r.displayStatus === filterStatus))
       .filter(r => (filterArea === 'All' ? true : r.area === filterArea))
       .sort((a, b) => {
+        if (sortBy === 'name') {
+          return a.name.localeCompare(b.name)
+        }
         if (sortBy === 'price') {
           const pa = a.price ?? Number.MAX_SAFE_INTEGER
           const pb = b.price ?? Number.MAX_SAFE_INTEGER
@@ -341,36 +436,63 @@ export default function Home() {
               )}
 
               {showAC && (
-                <ul
+                <div
                   id="medicine-autocomplete-list"
                   role="listbox"
                   className="absolute top-[50px] left-0 right-0 bg-white border border-slate-200 rounded-2xl shadow-2xl z-[2000] overflow-hidden"
                 >
-                  {suggestions.map((m, idx) => (
-                    <li key={m.id} role="option" aria-selected={idx === activeSuggestionIdx}>
-                      <button
-                        type="button"
-                        onClick={() => doSearch(m)}
-                        className={clsx(
-                          'w-full px-4 py-3 flex items-center gap-3 text-left border-b border-slate-100 last:border-b-0 transition-colors',
-                          idx === activeSuggestionIdx ? 'bg-emerald-50' : 'hover:bg-slate-50'
-                        )}
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="text-sm font-semibold text-slate-900 truncate">{m.name}</div>
-                          <div className="text-xs text-slate-500">
-                            {m.generic} · {[m.dosage_form, m.strength].filter(Boolean).join(' · ')} · {m.category}
+                  {suggestions.length > 0 ? (
+                    <ul>
+                      {suggestions.map((m, idx) => (
+                        <li key={m.id} role="option" aria-selected={idx === activeSuggestionIdx}>
+                          <button
+                            type="button"
+                            onClick={() => doSearch(m)}
+                            className={clsx(
+                              'w-full px-4 py-3 flex items-center gap-3 text-left border-b border-slate-100 last:border-b-0 transition-colors',
+                              idx === activeSuggestionIdx ? 'bg-emerald-50' : 'hover:bg-slate-50'
+                            )}
+                          >
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-semibold text-slate-900 truncate">{m.name}</div>
+                              <div className="text-xs text-slate-500">
+                                {m.generic} · {[m.dosage_form, m.strength].filter(Boolean).join(' · ')} · {m.category}
+                              </div>
+                            </div>
+                            {m.requires_rx && (
+                              <span className="text-[10px] bg-orange-50 text-orange-800 border border-orange-200 px-2 py-0.5 rounded-full font-semibold flex-shrink-0">
+                                Rx Required
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="p-4 space-y-2.5 text-sm">
+                      <p className="text-slate-700 font-medium">
+                        No medicine found with this name. Check the spelling or try another name.
+                      </p>
+                      {fuzzySuggestions.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                          <p className="text-xs font-semibold text-slate-500">Did you mean (verified catalog matches)?</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {fuzzySuggestions.map(fm => (
+                              <button
+                                key={fm.id}
+                                type="button"
+                                onClick={() => doSearch(fm)}
+                                className="h-8 px-3 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
+                              >
+                                {fm.name}
+                              </button>
+                            ))}
                           </div>
                         </div>
-                        {m.requires_rx && (
-                          <span className="text-[10px] bg-orange-50 text-orange-800 border border-orange-200 px-2 py-0.5 rounded-full font-semibold flex-shrink-0">
-                            Rx Required
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
@@ -447,11 +569,27 @@ export default function Home() {
                         <p className="mt-2 text-sm text-slate-600 leading-relaxed">{selectedMed.description}</p>
                       )}
                     </div>
-                    {selectedMed.requires_rx && (
-                      <span className="text-[11px] bg-orange-50 text-orange-800 border border-orange-200 px-2.5 py-1 rounded-full font-semibold flex-shrink-0">
-                        Rx Required
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleFavorite(selectedMed)}
+                        aria-label={favorites.some(f => f.id === selectedMed.id) ? 'Remove from favorites' : 'Save to favorites'}
+                        className={clsx(
+                          'h-8 px-2.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1 transition-colors',
+                          favorites.some(f => f.id === selectedMed.id)
+                            ? 'bg-amber-50 border-amber-300 text-amber-800'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        )}
+                      >
+                        <Star size={12} className={favorites.some(f => f.id === selectedMed.id) ? 'fill-amber-500 text-amber-500' : ''} />
+                        {favorites.some(f => f.id === selectedMed.id) ? 'Saved' : 'Save'}
+                      </button>
+                      {selectedMed.requires_rx && (
+                        <span className="text-[11px] bg-orange-50 text-orange-800 border border-orange-200 px-2.5 py-1 rounded-full font-semibold">
+                          Rx Required
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2">
@@ -506,6 +644,7 @@ export default function Home() {
                       >
                         <option value="distance">Sort: Nearest {userCoords ? '(GPS)' : '(City center)'}</option>
                         <option value="price">Sort: Lowest Price</option>
+                        <option value="name">Sort: Pharmacy Name (A–Z)</option>
                       </select>
                     </div>
                   </div>
@@ -656,34 +795,92 @@ export default function Home() {
                               <Phone size={12} aria-hidden="true" /> {p.phone}
                             </a>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportTarget(p)
+                              setReportReason('out_of_stock')
+                              setReportDetails('')
+                            }}
+                            className="mt-2.5 text-[11px] font-medium text-slate-500 hover:text-red-700 inline-flex items-center gap-1"
+                          >
+                            <Flag size={11} aria-hidden="true" /> Report inaccurate info
+                          </button>
                         </article>
                       )
                     })}
                   </div>
                 )
               ) : (
-                <div className="py-10 flex flex-col items-center justify-center text-center px-4">
-                  <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                    <Search size={24} />
-                  </div>
-                  <p className="mt-4 font-display font-bold text-slate-900 text-base">Quick medicine lookups</p>
-                  <p className="text-sm text-slate-500 mt-1 max-w-sm">
-                    Choose a common medicine below or type any brand or generic name above.
-                  </p>
-                  <div className="flex flex-wrap gap-2 justify-center mt-4">
-                    {quickPicks.map(m => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => doSearch(m)}
-                        className="h-9 px-3.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-emerald-500 hover:text-emerald-800 hover:bg-emerald-50 transition-all"
-                      >
-                        {m.name}
-                      </button>
-                    ))}
-                    {quickPicks.length === 0 && !configError && (
-                      <p className="text-xs text-slate-400">No medicines found in the database yet.</p>
-                    )}
+                <div className="py-6 space-y-6 px-2">
+                  {favorites.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                        <Star size={12} className="text-amber-500 fill-amber-500" /> Saved Favorites
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {favorites.map(m => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => doSearch(m)}
+                            className="h-8 px-3 rounded-full border border-amber-200 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            {m.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {recentSearches.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                          <History size={12} /> Recent Searches
+                        </div>
+                        <button type="button" onClick={clearHistory} className="text-[11px] font-semibold text-slate-500 hover:text-slate-800">
+                          Clear
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {recentSearches.map(m => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => doSearch(m)}
+                            className="h-8 px-3 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-emerald-500 hover:text-emerald-800"
+                          >
+                            {m.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-2 flex flex-col items-center justify-center text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                      <Search size={22} />
+                    </div>
+                    <p className="mt-3 font-display font-bold text-slate-900 text-base">Quick medicine lookups</p>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm">
+                      Choose a common medicine below or type any brand or generic name above.
+                    </p>
+                    <div className="flex flex-wrap gap-2 justify-center mt-4">
+                      {quickPicks.map(m => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => doSearch(m)}
+                          className="h-9 px-3.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-emerald-500 hover:text-emerald-800 hover:bg-emerald-50 transition-all"
+                        >
+                          {m.name}
+                        </button>
+                      ))}
+                      {quickPicks.length === 0 && !configError && (
+                        <p className="text-xs text-slate-400">No medicines found in the database yet.</p>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -719,6 +916,73 @@ export default function Home() {
           </div>
         </main>
       </div>
+      {/* REPORT INACCURATE INFO MODAL */}
+      {reportTarget && (
+        <div
+          className="fixed inset-0 z-[3000] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-modal-title"
+          onClick={() => !submittingReport && setReportTarget(null)}
+        >
+          <form onSubmit={submitReport} className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 id="report-modal-title" className="font-display font-bold text-lg text-slate-900">
+                Report Inaccurate Information
+              </h2>
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                aria-label="Close report dialog"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Reporting listing for <strong>{reportTarget.name}</strong>
+              {selectedMed ? <> regarding <strong>{selectedMed.name}</strong></> : null}.
+            </p>
+            <div>
+              <label htmlFor="report-reason" className="block text-sm font-semibold text-slate-700 mb-1.5">
+                What looks inaccurate? *
+              </label>
+              <select
+                id="report-reason"
+                value={reportReason}
+                onChange={e => setReportReason(e.target.value as ReportReason)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+              >
+                <option value="out_of_stock">Medicine was actually out of stock</option>
+                <option value="wrong_price">Listed price did not match</option>
+                <option value="wrong_hours">Pharmacy was closed / wrong hours</option>
+                <option value="other">Other accuracy issue</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="report-details" className="block text-sm font-semibold text-slate-700 mb-1.5">
+                Additional details (optional)
+              </label>
+              <textarea
+                id="report-details"
+                rows={3}
+                value={reportDetails}
+                onChange={e => setReportDetails(e.target.value)}
+                placeholder="Share what you observed so the pharmacy and admin team can fix it..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+              />
+            </div>
+            <div className="flex gap-3 pt-1">
+              <button type="button" onClick={() => setReportTarget(null)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button type="submit" disabled={submittingReport} className="flex-1 h-10 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50">
+                {submittingReport && <Loader2 size={14} className="animate-spin" />} Submit Report
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </>
   )
 }

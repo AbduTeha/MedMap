@@ -12,6 +12,23 @@ function getPublicClient() {
   })
 }
 
+function levenshtein(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0))
+  for (let i = 0; i <= m; i++) dp[i][0] = i
+  for (let j = 0; j <= n; j++) dp[0][j] = j
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] =
+        a[i - 1] === b[j - 1]
+          ? dp[i - 1][j - 1]
+          : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
+    }
+  }
+  return dp[m][n]
+}
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET')
@@ -73,7 +90,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(500).json({ error: 'Medicine search failed. Please try again.' })
     }
 
-    return res.status(200).json({ medicines: data || [] })
+    if ((data || []).length > 0) {
+      return res.status(200).json({ medicines: data || [], fuzzySuggestions: [] })
+    }
+
+    // No exact match — provide close spelling suggestions without assuming interchangeability
+    const { data: allMeds } = await supabase.from('medicines').select('*').limit(100)
+    const lowerQ = rawQuery.toLowerCase()
+    const fuzzy = (allMeds || [])
+      .map(med => {
+        const dName = levenshtein(lowerQ, med.name.toLowerCase().slice(0, lowerQ.length + 3))
+        const dGen = levenshtein(lowerQ, med.generic.toLowerCase())
+        return { med, score: Math.min(dName, dGen) }
+      })
+      .filter(x => x.score <= 3)
+      .sort((a, b) => a.score - b.score)
+      .slice(0, 4)
+      .map(x => x.med)
+
+    return res.status(200).json({ medicines: [], fuzzySuggestions: fuzzy })
   }
 
   // Initial overview stats + quick-pick medicines

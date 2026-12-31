@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Building2, Package, Users, CheckCircle, XCircle, Clock, Search, Pencil, Trash2,
   Plus, Eye, ShieldCheck, ShieldX, BarChart3, X, Save, Loader2, MapPin, RefreshCw,
-  ClipboardList, Boxes, ExternalLink, ShieldAlert, RotateCcw, type LucideIcon
+  ClipboardList, Boxes, ExternalLink, ShieldAlert, RotateCcw, Flag, type LucideIcon
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -19,6 +19,7 @@ import {
   DOSAGE_FORMS,
   formatLastUpdated,
   type AdminAuditLog,
+  type InventoryReport,
   type Medicine,
   type Pharmacy,
   type PharmacyLicense,
@@ -27,7 +28,7 @@ import {
   type UserRole,
 } from '../../lib/data'
 
-type Tab = 'overview' | 'requests' | 'pharmacies' | 'medicines' | 'inventory' | 'users' | 'audit'
+type Tab = 'overview' | 'requests' | 'pharmacies' | 'medicines' | 'inventory' | 'reports' | 'users' | 'audit'
 
 interface MonitorInventoryRow {
   id: number
@@ -64,6 +65,7 @@ export default function AdminDashboard() {
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [inventoryRows, setInventoryRows] = useState<MonitorInventoryRow[]>([])
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([])
+  const [reports, setReports] = useState<InventoryReport[]>([])
 
   const [searchPharm, setSearchPharm] = useState('')
   const [filterPharmStatus, setFilterPharmStatus] = useState<'all' | PharmacyStatus>('all')
@@ -108,6 +110,7 @@ export default function AdminDashboard() {
       setProfiles(data.profiles || [])
       setInventoryRows(data.inventory || [])
       setAuditLogs(data.auditLogs || [])
+      setReports(data.reports || [])
     } catch {
       setLoadError('Network error while loading administrator console.')
     } finally {
@@ -330,6 +333,26 @@ export default function AdminDashboard() {
     }
   }
 
+  const handleReportAction = async (reportId: number, status: 'resolved' | 'dismissed') => {
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/reports', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ id: reportId, status }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to update report.')
+        return
+      }
+      toast.success(`Report marked as ${status}`)
+      await loadOverview()
+    } catch {
+      toast.error('We couldn’t connect. Check your internet connection and try again.')
+    }
+  }
+
   const filteredPharmacies = useMemo(() => {
     const q = searchPharm.trim().toLowerCase()
     return pharmacies
@@ -426,6 +449,7 @@ export default function AdminDashboard() {
     { id: 'pharmacies', label: 'Pharmacies', icon: Building2 },
     { id: 'medicines', label: 'Medicines', icon: Package },
     { id: 'inventory', label: 'Inventory Monitor', icon: Boxes },
+    { id: 'reports', label: 'Reports', icon: Flag, badge: reports.filter(r => r.status === 'open').length || undefined },
     { id: 'users', label: 'Users', icon: Users },
     { id: 'audit', label: 'Audit Logs', icon: ClipboardList },
   ]
@@ -877,6 +901,58 @@ export default function AdminDashboard() {
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {/* REPORTS TAB */}
+          {tab === 'reports' && (
+            <div className="space-y-3">
+              <h2 className="font-display font-bold text-lg text-slate-900">
+                Customer Accuracy Reports ({reports.filter(r => r.status === 'open').length} open)
+              </h2>
+              {reports.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-slate-500">
+                  No customer reports submitted yet.
+                </div>
+              ) : (
+                reports.map(r => (
+                  <div key={r.id} className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm text-slate-900">{r.pharmacy?.name || `Pharmacy #${r.pharmacy_id}`}</span>
+                        {r.medicine && <span className="text-xs text-slate-600">· {r.medicine.name}</span>}
+                        <span
+                          className={clsx(
+                            'text-[11px] font-semibold px-2 py-0.5 rounded-full border capitalize',
+                            r.status === 'open'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : r.status === 'resolved'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                          )}
+                        >
+                          {r.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        Reason: <strong>{r.reason.replace(/_/g, ' ')}</strong> · {formatLastUpdated(r.created_at)}
+                        {r.reporter_email ? ` · by ${r.reporter_email}` : ''}
+                      </p>
+                      {r.details && <p className="text-xs text-slate-700 bg-slate-50 rounded-lg p-2">{r.details}</p>}
+                    </div>
+                    {r.status === 'open' && (
+                      <div className="flex gap-2 flex-shrink-0">
+                        <button type="button" onClick={() => handleReportAction(r.id, 'resolved')} className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800">
+                          Resolve
+                        </button>
+                        <button type="button" onClick={() => handleReportAction(r.id, 'dismissed')} className="h-8 px-3 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50">
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           )}
 

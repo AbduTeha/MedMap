@@ -205,6 +205,24 @@ create table if not exists public.admin_audit_logs (
 );
 
 -- ============================================================
+-- INVENTORY REPORTS (customer-submitted accuracy reports)
+-- ============================================================
+create table if not exists public.inventory_reports (
+  id              serial primary key,
+  pharmacy_id     int not null references public.pharmacies(id) on delete cascade,
+  medicine_id     int references public.medicines(id) on delete set null,
+  reported_by     uuid references auth.users(id) on delete set null,
+  reporter_email  text,
+  reason          text not null check (reason in ('out_of_stock', 'wrong_price', 'wrong_hours', 'other')),
+  details         text,
+  status          text not null default 'open' check (status in ('open', 'resolved', 'dismissed')),
+  resolution_note text,
+  resolved_by     uuid references auth.users(id) on delete set null,
+  resolved_at     timestamptz,
+  created_at      timestamptz not null default now()
+);
+
+-- ============================================================
 -- INDEXES
 -- ============================================================
 create index if not exists idx_pharm_inv_pharmacy on public.pharmacy_inventory(pharmacy_id);
@@ -518,5 +536,6 @@ select setval(pg_get_serial_sequence('public.pharmacy_inventory', 'id'), coalesc
 -- ============================================================
 grant usage on schema public to anon, authenticated, service_role;
 grant select on public.medicines, public.pharmacies, public.pharmacy_inventory to anon;
+grant insert on public.inventory_reports to anon;
 grant select, insert, update, delete on all tables in schema public to authenticated, service_role;
-grant usage, select on all sequences in schema public to authenticated, service_role;
+grant usage, select on all sequences in schema public to anon, authenticated, service_role;

@@ -40,13 +40,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const pharmacyId = ctx.pharmacy.id
 
   if (req.method === 'GET') {
-    const [{ data: inventory, error: invErr }, { data: medicines, error: medErr }] = await Promise.all([
+    const [{ data: inventory, error: invErr }, { data: medicines, error: medErr }, { data: reports }] = await Promise.all([
       ctx.admin
         .from('pharmacy_inventory')
         .select('*, medicine:medicines(*)')
         .eq('pharmacy_id', pharmacyId)
         .order('last_updated', { ascending: false }),
       ctx.admin.from('medicines').select('*').order('name', { ascending: true }),
+      ctx.admin
+        .from('inventory_reports')
+        .select('*, medicine:medicines(id, name, generic)')
+        .eq('pharmacy_id', pharmacyId)
+        .order('created_at', { ascending: false })
+        .limit(50),
     ])
 
     if (invErr || medErr) {
@@ -57,6 +63,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       pharmacy: ctx.pharmacy,
       inventory: inventory || [],
       medicines: medicines || [],
+      reports: reports || [],
     })
   }
 

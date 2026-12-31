@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Package, Plus, Pencil, Trash2, Search, CheckCircle, AlertCircle, XCircle,
   Save, BarChart3, Clock, X, Loader2, ShieldAlert, FileText, ExternalLink,
-  Upload, Building2, LocateFixed, RefreshCw, type LucideIcon
+  Upload, Building2, LocateFixed, RefreshCw, Flag, type LucideIcon
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -19,12 +19,13 @@ import {
   CATEGORIES,
   formatLastUpdated,
   type InventoryItem,
+  type InventoryReport,
   type Medicine,
   type Pharmacy,
   type StockStatus,
 } from '../../lib/data'
 
-type Tab = 'inventory' | 'analytics' | 'profile'
+type Tab = 'inventory' | 'analytics' | 'reports' | 'profile'
 
 interface InventoryWithMed extends InventoryItem {
   medicine: Medicine
@@ -53,6 +54,7 @@ export default function PharmacyDashboard() {
   const [pharmacy, setPharmacy] = useState<Pharmacy | null>(null)
   const [inventory, setInventory] = useState<InventoryWithMed[]>([])
   const [catalog, setCatalog] = useState<Medicine[]>([])
+  const [reports, setReports] = useState<InventoryReport[]>([])
   const [loadingData, setLoadingData] = useState(true)
   const [loadError, setLoadError] = useState('')
 
@@ -121,6 +123,7 @@ export default function PharmacyDashboard() {
       setPharmacy(data.pharmacy)
       setInventory(data.inventory || [])
       setCatalog(data.medicines || [])
+      setReports(data.reports || [])
       setLoadingData(false)
     } catch {
       setLoadError('Network error while loading your inventory.')
@@ -423,6 +426,26 @@ export default function PharmacyDashboard() {
     }
   }
 
+  const handleResolveReport = async (reportId: number, status: 'resolved' | 'dismissed') => {
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/reports', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ id: reportId, status }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Could not update report.')
+        return
+      }
+      setReports(prev => prev.map(r => (r.id === reportId ? { ...r, ...data.report } : r)))
+      toast.success(`Report marked as ${status}`)
+    } catch {
+      toast.error('We couldn’t connect. Check your internet connection and try again.')
+    }
+  }
+
   if (authLoading || loadingData) {
     return (
       <div className="min-h-screen flex flex-col">
@@ -692,6 +715,11 @@ export default function PharmacyDashboard() {
             {[
               { id: 'inventory' as Tab, label: 'Inventory', icon: Package },
               { id: 'analytics' as Tab, label: 'Analytics', icon: BarChart3 },
+              {
+                id: 'reports' as Tab,
+                label: `Customer Reports${reports.filter(r => r.status === 'open').length ? ` (${reports.filter(r => r.status === 'open').length})` : ''}`,
+                icon: Flag,
+              },
               { id: 'profile' as Tab, label: 'Profile & License', icon: Building2 },
             ].map(t => {
               const Icon = t.icon
@@ -1102,6 +1130,65 @@ export default function PharmacyDashboard() {
                   {inventory.length === 0 && <p className="text-sm text-slate-500">No items listed yet.</p>}
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* CUSTOMER REPORTS TAB */}
+          {tab === 'reports' && (
+            <div className="space-y-3">
+              {reports.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center">
+                  <CheckCircle size={28} className="text-emerald-600 mx-auto mb-2" />
+                  <p className="font-semibold text-slate-900">No customer reports</p>
+                  <p className="text-xs text-slate-500 mt-1">Customers have not flagged any issues with your listings.</p>
+                </div>
+              ) : (
+                reports.map(r => (
+                  <div key={r.id} className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm text-slate-900">
+                          {r.medicine?.name || 'General Pharmacy Info'}
+                        </span>
+                        <span
+                          className={clsx(
+                            'text-[11px] font-semibold px-2 py-0.5 rounded-full border capitalize',
+                            r.status === 'open'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : r.status === 'resolved'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                          )}
+                        >
+                          {r.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        Reason: <strong>{r.reason.replace(/_/g, ' ')}</strong> · Reported {formatLastUpdated(r.created_at)}
+                      </p>
+                      {r.details && <p className="text-xs text-slate-700 bg-slate-50 rounded-lg p-2">{r.details}</p>}
+                    </div>
+                    {r.status === 'open' && (
+                      <div className="flex gap-2 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleResolveReport(r.id, 'resolved')}
+                          className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
+                        >
+                          Mark Resolved
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleResolveReport(r.id, 'dismissed')}
+                          className="h-8 px-3 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           )}
 
