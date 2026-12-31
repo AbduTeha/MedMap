@@ -5,6 +5,8 @@ import { Mail, Lock, Loader2, CheckCircle, AlertCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import Navbar from '../../components/Navbar'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { friendlyAuthError } from '../../lib/data'
+import { notifySuccess } from '../../lib/notify'
 
 export default function ResetPassword() {
   const [mode, setMode] = useState<'request' | 'update'>('request')
@@ -30,7 +32,7 @@ export default function ResetPassword() {
     e.preventDefault()
     setError('')
     if (!supabase || !isSupabaseConfigured) {
-      setError('Supabase is not configured.')
+      setError('Password recovery is temporarily unavailable. Please try again later.')
       return
     }
     setLoading(true)
@@ -40,11 +42,11 @@ export default function ResetPassword() {
     })
     setLoading(false)
     if (err) {
-      setError(err.message || 'Unable to send reset email.')
+      setError(friendlyAuthError(err.message))
       return
     }
     setSent(true)
-    toast.success('Password reset instructions sent')
+    notifySuccess('Password reset instructions sent')
   }
 
   const handleUpdatePassword = async (e: React.FormEvent) => {

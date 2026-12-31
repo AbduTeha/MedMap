@@ -71,6 +71,8 @@ create table if not exists public.medicines (
   category      text not null,
   requires_rx   boolean not null default false,
   description   text,
+  is_custom     boolean not null default false,
+  created_by    uuid references auth.users(id) on delete set null,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now()
 );
@@ -94,6 +96,7 @@ create table if not exists public.pharmacies (
   owner_email       text not null unique,
   verified          boolean not null default false,
   status            text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'suspended')),
+  low_stock_threshold int not null default 10 check (low_stock_threshold >= 1 and low_stock_threshold <= 10000),
   rejection_reason  text,
   suspension_reason text,
   notes             text,

@@ -23,6 +23,8 @@ export interface Medicine {
   category: string
   requires_rx: boolean
   description?: string | null
+  is_custom?: boolean
+  created_by?: string | null
   created_at?: string
   updated_at?: string
 }
@@ -40,6 +42,7 @@ export interface Pharmacy {
   verified: boolean
   license_number: string
   status: PharmacyStatus
+  low_stock_threshold?: number
   owner_name: string
   owner_email: string
   rejection_reason?: string | null
@@ -224,4 +227,39 @@ export function calcDistance(lat1: number, lng1: number, lat2: number, lng2: num
     Math.sin(dLat / 2) ** 2 +
     Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2
   return parseFloat((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1))
+}
+
+export function isPharmacyOpenNow(hours?: string | null): boolean | null {
+  if (!hours) return null
+  const normalized = hours.toLowerCase().trim()
+  if (normalized.includes('24')) return true
+  const match = normalized.match(/(\d{1,2})\s*(?::\d{2})?\s*(am|pm)\s*[–-]\s*(\d{1,2})\s*(?::\d{2})?\s*(am|pm)/)
+  if (!match) return null
+  let openHour = parseInt(match[1], 10) % 12
+  if (match[2] === 'pm') openHour += 12
+  let closeHour = parseInt(match[3], 10) % 12
+  if (match[4] === 'pm') closeHour += 12
+  const currentHour = new Date().getHours()
+  if (closeHour <= openHour) return currentHour >= openHour || currentHour < closeHour
+  return currentHour >= openHour && currentHour < closeHour
+}
+
+export function friendlyAuthError(raw?: string | null): string {
+  const msg = (raw || '').toLowerCase()
+  if (msg.includes('rate limit') || msg.includes('too many requests')) {
+    return 'Too many requests were sent recently. Please wait a few minutes and try again.'
+  }
+  if (msg.includes('invalid login') || msg.includes('invalid credentials')) {
+    return 'The email or password is incorrect. Please check your details and try again.'
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'Please confirm your email address using the link we sent to your inbox before signing in.'
+  }
+  if (msg.includes('already registered') || msg.includes('already exists')) {
+    return 'An account with this email address already exists. Try signing in instead.'
+  }
+  if (msg.includes('network') || msg.includes('fetch')) {
+    return 'We could not connect. Check your internet connection and try again.'
+  }
+  return 'Something went wrong while completing your request. Please try again.'
 }

@@ -1,5 +1,6 @@
 import Head from 'next/head'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -27,6 +28,12 @@ import {
   type Profile,
   type UserRole,
 } from '../../lib/data'
+import { notifySuccess, notifyError } from '../../lib/notify'
+
+const LocationPicker = dynamic(() => import('../../components/LocationPicker'), {
+  ssr: false,
+  loading: () => <div className="h-[200px] rounded-xl bg-slate-100 animate-pulse" />,
+})
 
 type Tab = 'overview' | 'requests' | 'pharmacies' | 'medicines' | 'inventory' | 'reports' | 'users' | 'audit'
 
@@ -207,19 +214,24 @@ export default function AdminDashboard() {
         })
         const data = await res.json()
         if (!res.ok) {
-          toast.error(data.error || 'Action failed.')
+          notifyError(data.error || 'Action failed.')
           setConfirmLoading(false)
           return
         }
-        toast.success(
+        const baseMsg =
           confirmState.type === 'approve'
-            ? 'Pharmacy approved and verified'
+            ? 'Pharmacy approved and verified!'
             : confirmState.type === 'reactivate'
-              ? 'Pharmacy reactivated'
+              ? 'Pharmacy reactivated!'
               : confirmState.type === 'reject'
-                ? 'Application rejected with reason'
-                : 'Pharmacy suspended'
-        )
+                ? 'Application rejected with reason.'
+                : 'Pharmacy suspended.'
+        if (data.emailSent) {
+          notifySuccess(`${baseMsg} Notification email sent.`, { celebrate: true })
+        } else {
+          notifySuccess(baseMsg, { celebrate: true })
+          if (data.emailNote) toast(data.emailNote, { duration: 6000 })
+        }
       } else if (confirmState.type === 'delete_pharm') {
         const res = await fetch(`/api/admin/pharmacies?id=${confirmState.pharmacy.id}`, {
           method: 'DELETE',
@@ -415,7 +427,7 @@ export default function AdminDashboard() {
   if (authLoading || loadingData) {
     return (
       <div className="min-h-screen flex flex-col">
-        <Navbar dark subtitle="Administrator console" />
+        <Navbar subtitle="Administrator console" />
         <div className="flex-1 flex items-center justify-center">
           <Loader2 size={28} className="animate-spin text-emerald-700" />
         </div>
@@ -426,7 +438,7 @@ export default function AdminDashboard() {
   if (profile?.role !== 'admin') {
     return (
       <div className="min-h-screen flex flex-col">
-        <Navbar dark subtitle="Access restricted" />
+        <Navbar subtitle="Access restricted" />
         <main id="main-content" className="flex-1 flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-4">
             <ShieldAlert size={36} className="text-red-600 mx-auto" />
@@ -460,7 +472,7 @@ export default function AdminDashboard() {
         <title>Admin Console — MedMap</title>
       </Head>
       <div className="min-h-screen flex flex-col bg-slate-50">
-        <Navbar dark subtitle="Administrator console" />
+        <Navbar subtitle="Administrator console" />
 
         <main id="main-content" className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -839,7 +851,14 @@ export default function AdminDashboard() {
                   <tbody>
                     {filteredMedicines.map(m => (
                       <tr key={m.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-semibold text-slate-900">{m.name}</td>
+                        <td className="px-4 py-3 font-semibold text-slate-900">
+                          {m.name}
+                          {m.is_custom && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-semibold">
+                              Custom
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-slate-600">{m.generic}</td>
                         <td className="px-4 py-3 text-xs text-slate-600">{[m.strength, m.dosage_form].filter(Boolean).join(' · ')}</td>
                         <td className="px-4 py-3"><span className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded-lg">{m.category}</span></td>
@@ -1163,6 +1182,15 @@ export default function AdminDashboard() {
               <div className="col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">EFDA License *</label>
                 <input required value={editPharm.license_number} onChange={e => setEditPharm(ep => (ep ? { ...ep, license_number: e.target.value } : ep))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm font-mono" />
+              </div>
+              <div className="col-span-2 space-y-1.5">
+                <span className="block text-xs font-semibold text-slate-700">Exact Map Position (click or drag pin)</span>
+                <LocationPicker
+                  lat={editPharm.lat}
+                  lng={editPharm.lng}
+                  onChange={(lat, lng) => setEditPharm(ep => (ep ? { ...ep, lat, lng } : ep))}
+                  height={190}
+                />
               </div>
             </div>
             <div className="flex gap-3 pt-2">

@@ -1,5 +1,6 @@
 import Head from 'next/head'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useState, useRef } from 'react'
 import {
   Building2, User, Mail, Phone, MapPin, FileText, Lock, Eye, EyeOff,
@@ -11,6 +12,12 @@ import { ADDIS_AREAS, AREA_COORDINATES } from '../../lib/data'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../lib/authContext'
 import { useUnsavedChanges } from '../../lib/useUnsavedChanges'
+import { notifySuccess } from '../../lib/notify'
+
+const LocationPicker = dynamic(() => import('../../components/LocationPicker'), {
+  ssr: false,
+  loading: () => <div className="h-[240px] rounded-xl bg-slate-100 animate-pulse" />,
+})
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
 const MAX_SIZE_BYTES = 5 * 1024 * 1024
@@ -228,7 +235,7 @@ export default function PharmacyRegister() {
       setUploadProgress(100)
       setLoading(false)
       setSubmitted(true)
-      toast.success('Application submitted for verification!')
+      notifySuccess('Application submitted for verification!', { celebrate: true })
     } catch {
       setLoading(false)
       setError('Network error while submitting your registration. Please check your connection and try again.')
@@ -448,6 +455,17 @@ export default function PharmacyRegister() {
                             className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-emerald-600"
                           />
                         </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] text-slate-600">
+                          Click on the map or drag the pin onto your exact pharmacy entrance so customers get accurate directions.
+                        </p>
+                        <LocationPicker
+                          lat={form.lat ? Number(form.lat) : null}
+                          lng={form.lng ? Number(form.lng) : null}
+                          onChange={(lat, lng) => setForm(f => ({ ...f, lat: String(lat), lng: String(lng) }))}
+                          height={220}
+                        />
                       </div>
                     </div>
                   </section>

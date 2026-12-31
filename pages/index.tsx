@@ -16,12 +16,14 @@ import {
   calcDistance,
   formatLastUpdated,
   isInventoryStale,
+  isPharmacyOpenNow,
   type DisplayStockStatus,
   type Medicine,
   type ReportReason,
   type StockStatus,
 } from '../lib/data'
 import { getAuthHeaders, isSupabaseConfigured } from '../lib/supabase'
+import { notifySuccess, notifyError } from '../lib/notify'
 
 const MapView = dynamic(() => import('../components/MapView'), {
   ssr: false,
@@ -103,7 +105,7 @@ export default function Home() {
     let active = true
     async function loadInit() {
       if (!isSupabaseConfigured) {
-        setConfigError('Supabase environment variables are not configured. Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable live medicine search.')
+        setConfigError('Live medicine search is temporarily unavailable. Please try again shortly.')
         return
       }
       try {
@@ -261,15 +263,15 @@ export default function Home() {
       })
       const data = await res.json()
       if (!res.ok) {
-        toast.error(data.error || 'Unable to submit report.')
+        notifyError(data.error || 'Unable to submit report.')
         setSubmittingReport(false)
         return
       }
-      toast.success(data.message || 'Report submitted. Thank you!')
+      notifySuccess(data.message || 'Report submitted. Thank you!', { celebrate: true })
       setReportTarget(null)
       setReportDetails('')
     } catch {
-      toast.error('We couldn’t connect. Check your internet connection and try again.')
+      notifyError('We couldn’t connect. Check your internet connection and try again.')
     } finally {
       setSubmittingReport(false)
     }
@@ -395,11 +397,11 @@ export default function Home() {
         <title>MedMap — Find Medicine Availability Near You</title>
       </Head>
 
-      <div className="min-h-screen flex flex-col">
+      <div className="min-h-screen xl:h-screen xl:overflow-hidden flex flex-col">
         <Navbar subtitle="Medicine availability finder" />
 
         {/* SEARCH BAR SUBHEADER */}
-        <section aria-label="Medicine search" className="bg-white/95 border-b border-slate-200 px-4 lg:px-6 py-3 sticky top-16 z-40 backdrop-blur-md">
+        <section aria-label="Medicine search" className="bg-white/95 border-b border-slate-200 px-4 lg:px-6 py-3 sticky top-16 z-[1400] backdrop-blur-md flex-shrink-0">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             <div ref={acContainerRef} className="relative flex-1 max-w-2xl">
               <label htmlFor="medicine-search-input" className="sr-only">
@@ -545,7 +547,7 @@ export default function Home() {
           <aside
             aria-label="Search results"
             className={clsx(
-              'min-h-0 flex-col bg-white/80 backdrop-blur-xl border-r border-slate-200',
+              'min-h-0 xl:h-full xl:overflow-hidden flex-col bg-white/85 backdrop-blur-xl border-r border-slate-200',
               mobileView === 'map' ? 'hidden xl:flex' : 'flex'
             )}
           >
@@ -752,14 +754,30 @@ export default function Home() {
                               <MapPin size={12} className="text-slate-400 flex-shrink-0" aria-hidden="true" />
                               <span>{p.address}</span>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <Clock size={12} className="text-slate-400 flex-shrink-0" aria-hidden="true" />
-                              <span>Hours: {p.hours}</span>
+                              {(() => {
+                                const open = isPharmacyOpenNow(p.hours)
+                                if (open === null) return <span>Hours: {p.hours}</span>
+                                return (
+                                  <>
+                                    <span className={open ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
+                                      {open ? 'Open now' : 'Closed'}
+                                    </span>
+                                    <span className="text-slate-500">({p.hours})</span>
+                                  </>
+                                )
+                              })()}
                               <span>·</span>
-                              <span title={p.lastUpdated ? new Date(p.lastUpdated).toLocaleString() : undefined}>
-                                {p.lastUpdated
-                                  ? `Updated ${formatLastUpdated(p.lastUpdated)}${p.stale ? ' (may be outdated)' : ''}`
-                                  : 'Inventory not yet reported'}
+                              <span
+                                className={p.displayStatus === 'unconfirmed' ? 'text-slate-700 font-medium' : ''}
+                                title={p.lastUpdated ? new Date(p.lastUpdated).toLocaleString() : undefined}
+                              >
+                                {!p.lastUpdated
+                                  ? 'Not listed by this pharmacy yet'
+                                  : p.stale
+                                    ? `Last updated ${formatLastUpdated(p.lastUpdated)} — call to confirm`
+                                    : `Updated ${formatLastUpdated(p.lastUpdated)}`}
                               </span>
                             </div>
                             <div className="flex items-center justify-between pt-1">
@@ -888,7 +906,7 @@ export default function Home() {
           </aside>
 
           {/* MAP PANEL */}
-          <div className={clsx('relative min-h-[420px] xl:min-h-0', mobileView === 'list' ? 'hidden xl:block' : 'block')}>
+          <div className={clsx('relative z-0 min-h-[420px] xl:min-h-0 xl:h-full', mobileView === 'list' ? 'hidden xl:block' : 'block')}>
             <MapView
               pharmacies={selectedMed ? filteredResults : []}
               selectedMedId={selectedMed?.id ?? null}
@@ -901,6 +919,7 @@ export default function Home() {
                 }, 50)
               }}
               center={refOrigin}
+              userCoords={userCoords}
             />
 
             {!selectedMed && (

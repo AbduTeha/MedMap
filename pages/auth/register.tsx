@@ -6,6 +6,8 @@ import { User, Mail, Phone, Lock, Eye, EyeOff, Loader2, AlertCircle, CheckCircle
 import toast from 'react-hot-toast'
 import Navbar from '../../components/Navbar'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { friendlyAuthError } from '../../lib/data'
+import { notifySuccess } from '../../lib/notify'
 import { useUnsavedChanges } from '../../lib/useUnsavedChanges'
 
 export default function CustomerRegister() {
@@ -33,7 +35,7 @@ export default function CustomerRegister() {
     setError('')
 
     if (!supabase || !isSupabaseConfigured) {
-      setError('Supabase authentication is not configured.')
+      setError('Account registration is temporarily unavailable. Please try again later.')
       return
     }
 
@@ -68,16 +70,17 @@ export default function CustomerRegister() {
     setLoading(false)
 
     if (signUpError) {
-      setError(signUpError.message || 'Unable to create account.')
+      setError(friendlyAuthError(signUpError.message))
       return
     }
 
     if (!data.session) {
       setNeedsConfirmation(true)
+      notifySuccess('Account created! Check your email to verify.')
       return
     }
 
-    toast.success('Account created! Welcome to MedMap.')
+    notifySuccess('Account created! Welcome to MedMap.', { celebrate: true })
     router.push('/')
   }
 

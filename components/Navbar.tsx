@@ -1,9 +1,10 @@
 import Link from 'next/link'
 import { useRouter } from 'next/router'
-import { useState } from 'react'
-import { Pill, Menu, X, Building2, ShieldCheck, User, LogOut, Search, HelpCircle } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Pill, Menu, X, Building2, ShieldCheck, User, LogOut, Search, HelpCircle, Volume2, VolumeX } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuth } from '../lib/authContext'
+import { isSoundEnabled, setSoundEnabled } from '../lib/notify'
 
 interface NavbarProps {
   dark?: boolean
@@ -14,6 +15,17 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
   const router = useRouter()
   const { user, profile, signOut } = useAuth()
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [soundOn, setSoundOn] = useState(true)
+
+  useEffect(() => {
+    setSoundOn(isSoundEnabled())
+  }, [])
+
+  const toggleSound = () => {
+    const next = !soundOn
+    setSoundOn(next)
+    setSoundEnabled(next)
+  }
 
   const handleSignOut = async () => {
     await signOut()
@@ -43,10 +55,10 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
 
       <header
         className={clsx(
-          'sticky top-0 z-50 border-b px-4 lg:px-6 h-16 flex items-center justify-between gap-4',
+          'sticky top-0 z-[1500] border-b px-4 lg:px-6 h-16 flex items-center justify-between gap-4 flex-shrink-0',
           dark
             ? 'bg-slate-900 border-slate-800 text-white'
-            : 'bg-white/90 backdrop-blur-xl border-slate-200/80 text-slate-900 shadow-sm'
+            : 'bg-white/95 backdrop-blur-xl border-slate-200 text-slate-900 shadow-sm'
         )}
       >
         <Link href="/" className="flex items-center gap-3 flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-xl">
@@ -89,6 +101,20 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
         </nav>
 
         <div className="hidden md:flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-label={soundOn ? 'Mute notification sound' : 'Unmute notification sound'}
+            title={soundOn ? 'Notification sound: On' : 'Notification sound: Muted'}
+            className={clsx(
+              'w-9 h-9 rounded-xl border inline-flex items-center justify-center transition-colors',
+              dark
+                ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-100'
+            )}
+          >
+            {soundOn ? <Volume2 size={15} aria-hidden="true" /> : <VolumeX size={15} aria-hidden="true" />}
+          </button>
           {user && profile ? (
             <>
               <div
@@ -155,7 +181,7 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
         <div
           id="mobile-nav-drawer"
           className={clsx(
-            'md:hidden border-b px-4 py-4 space-y-2',
+            'md:hidden relative z-[1490] border-b px-4 py-4 space-y-2',
             dark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
           )}
         >

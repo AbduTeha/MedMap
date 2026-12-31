@@ -7,6 +7,8 @@ import toast from 'react-hot-toast'
 import Navbar from '../../components/Navbar'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { useAuth } from '../../lib/authContext'
+import { friendlyAuthError } from '../../lib/data'
+import { notifySuccess } from '../../lib/notify'
 
 export default function PharmacyLogin() {
   const router = useRouter()
@@ -32,7 +34,7 @@ export default function PharmacyLogin() {
     setError('')
 
     if (!supabase || !isSupabaseConfigured) {
-      setError('Supabase is not configured. Please check environment variables.')
+      setError('Sign-in service is temporarily unavailable. Please try again later.')
       return
     }
 
@@ -50,7 +52,7 @@ export default function PharmacyLogin() {
 
     if (signInError || !data.session) {
       setLoading(false)
-      setError(signInError?.message || 'Invalid email or password.')
+      setError(friendlyAuthError(signInError?.message))
       return
     }
 
@@ -75,7 +77,7 @@ export default function PharmacyLogin() {
 
     await refreshAuth()
     setLoading(false)
-    toast.success('Signed in to Pharmacy Portal')
+    notifySuccess('Signed in to Pharmacy Portal')
     router.push('/pharmacy/dashboard')
   }
 

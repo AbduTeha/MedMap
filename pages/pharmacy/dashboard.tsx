@@ -1,5 +1,6 @@
 import Head from 'next/head'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -17,6 +18,7 @@ import { useUnsavedChanges } from '../../lib/useUnsavedChanges'
 import {
   ADDIS_AREAS,
   CATEGORIES,
+  DOSAGE_FORMS,
   formatLastUpdated,
   type InventoryItem,
   type InventoryReport,
@@ -24,6 +26,12 @@ import {
   type Pharmacy,
   type StockStatus,
 } from '../../lib/data'
+import { notifySuccess, notifyError } from '../../lib/notify'
+
+const LocationPicker = dynamic(() => import('../../components/LocationPicker'), {
+  ssr: false,
+  loading: () => <div className="h-[220px] rounded-xl bg-slate-100 animate-pulse" />,
+})
 
 type Tab = 'inventory' | 'analytics' | 'reports' | 'profile'
 
@@ -67,11 +75,21 @@ export default function PharmacyDashboard() {
   const [savingEdit, setSavingEdit] = useState(false)
 
   const [showAddModal, setShowAddModal] = useState(false)
+  const [addMode, setAddMode] = useState<'catalog' | 'custom'>('catalog')
   const [addForm, setAddForm] = useState<{ medicine_id: number; quantity: number; status: StockStatus; price: string }>({
     medicine_id: 0,
     quantity: 10,
     status: 'available',
     price: '',
+  })
+  const [customMedForm, setCustomMedForm] = useState({
+    name: '',
+    generic: '',
+    strength: '',
+    dosage_form: 'Tablet',
+    category: 'Other',
+    requires_rx: false,
+    description: '',
   })
   const [adding, setAdding] = useState(false)
 
@@ -86,6 +104,7 @@ export default function PharmacyDashboard() {
     address: '',
     lat: '',
     lng: '',
+    low_stock_threshold: '10',
   })
   const [profileDirty, setProfileDirty] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
@@ -150,6 +169,7 @@ export default function PharmacyDashboard() {
         address: authPharmacy.address || '',
         lat: authPharmacy.lat !== null && authPharmacy.lat !== undefined ? String(authPharmacy.lat) : '',
         lng: authPharmacy.lng !== null && authPharmacy.lng !== undefined ? String(authPharmacy.lng) : '',
+        low_stock_threshold: String(authPharmacy.low_stock_threshold ?? 10),
       })
       setResubmitForm({
         pharmacy_name: authPharmacy.name || '',
@@ -261,9 +281,9 @@ export default function PharmacyDashboard() {
       }
       setInventory(prev => prev.map(i => (i.medicine_id === editRow.medicine_id ? data.item : i)))
       setEditRow(null)
-      toast.success('Inventory updated')
+      notifySuccess('Stock information updated successfully.')
     } catch {
-      toast.error('Network error while saving update.')
+      notifyError('We couldn’t connect. Check your internet connection and try again.')
     } finally {
       setSavingEdit(false)
     }
@@ -271,18 +291,26 @@ export default function PharmacyDashboard() {
 
   const handleAddMedicine = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!addForm.medicine_id) {
-      toast.error('Please select a medicine.')
+    if (addMode === 'catalog' && !addForm.medicine_id) {
+      notifyError('Please select a medicine from the catalog or switch to "Add custom medicine".')
+      return
+    }
+    if (addMode === 'custom' && (!customMedForm.name.trim() || !customMedForm.generic.trim())) {
+      notifyError('Medicine name and generic name are required.')
       return
     }
     if (addForm.quantity < 0 || !Number.isInteger(addForm.quantity)) {
-      toast.error('Quantity must be 0 or greater.')
+      notifyError('Quantity must be a whole number of 0 or greater.')
       return
     }
     if (addForm.price !== '' && Number(addForm.price) < 0) {
-      toast.error('Price cannot be negative.')
+      notifyError('Price cannot be negative.')
       return
     }
+
+    const threshold = pharmacy?.low_stock_threshold ?? 10
+    const computedStatus: StockStatus =
+      addForm.quantity === 0 ? 'out' : addForm.quantity <= threshold ? 'low' : 'available'
 
     setAdding(true)
     try {
@@ -291,24 +319,30 @@ export default function PharmacyDashboard() {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          medicine_id: addForm.medicine_id,
+          ...(addMode === 'custom' ? { custom_medicine: customMedForm } : { medicine_id: addForm.medicine_id }),
           quantity: addForm.quantity,
-          status: addForm.quantity === 0 ? 'out' : addForm.status,
+          status: computedStatus,
+          auto_status: true,
           price: addForm.price === '' ? null : Number(addForm.price),
         }),
       })
       const data = await res.json()
       if (!res.ok) {
-        toast.error(data.error || 'Could not add medicine.')
+        notifyError(data.error || 'Could not add medicine.')
         setAdding(false)
         return
       }
       setInventory(prev => [data.item, ...prev])
+      if (data.createdMedicine) {
+        setCatalog(prev => [...prev, data.createdMedicine])
+      }
       setShowAddModal(false)
+      setAddMode('catalog')
       setAddForm({ medicine_id: 0, quantity: 10, status: 'available', price: '' })
-      toast.success('Medicine added to inventory')
+      setCustomMedForm({ name: '', generic: '', strength: '', dosage_form: 'Tablet', category: 'Other', requires_rx: false, description: '' })
+      notifySuccess('Medicine added to inventory!', { celebrate: true })
     } catch {
-      toast.error('Network error while adding medicine.')
+      notifyError('We couldn’t connect. Check your internet connection and try again.')
     } finally {
       setAdding(false)
     }
@@ -354,20 +388,21 @@ export default function PharmacyDashboard() {
           address: profileForm.address.trim(),
           lat: profileForm.lat === '' ? null : Number(profileForm.lat),
           lng: profileForm.lng === '' ? null : Number(profileForm.lng),
+          low_stock_threshold: Number(profileForm.low_stock_threshold) || 10,
         }),
       })
       const data = await res.json()
       if (!res.ok) {
-        toast.error(data.error || 'Failed to update profile.')
+        notifyError(data.error || 'Failed to update profile.')
         setSavingProfile(false)
         return
       }
       setPharmacy(data.pharmacy)
       setProfileDirty(false)
       await refreshAuth()
-      toast.success('Pharmacy profile saved')
+      notifySuccess('Your pharmacy profile and threshold have been updated.', { celebrate: true })
     } catch {
-      toast.error('Network error while saving profile.')
+      notifyError('We couldn’t connect. Check your internet connection and try again.')
     } finally {
       setSavingProfile(false)
     }
@@ -1261,6 +1296,36 @@ export default function PharmacyDashboard() {
                       className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
                     />
                   </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="prof-threshold" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Low-Stock Warning Threshold (units) *
+                    </label>
+                    <input
+                      id="prof-threshold"
+                      type="number"
+                      min={1}
+                      max={10000}
+                      required
+                      value={profileForm.low_stock_threshold}
+                      onChange={e => { setProfileForm(p => ({ ...p, low_stock_threshold: e.target.value })); setProfileDirty(true) }}
+                      className="w-full sm:w-48 h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      When adding or updating stock, quantities at or below this number are automatically marked as Low Stock (0 = Out of Stock).
+                    </p>
+                  </div>
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <span className="block text-xs font-semibold text-slate-700">Exact Map Position (click or drag pin)</span>
+                    <LocationPicker
+                      lat={profileForm.lat ? Number(profileForm.lat) : null}
+                      lng={profileForm.lng ? Number(profileForm.lng) : null}
+                      onChange={(lat, lng) => {
+                        setProfileForm(p => ({ ...p, lat: String(lat), lng: String(lng) }))
+                        setProfileDirty(true)
+                      }}
+                      height={220}
+                    />
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <button
@@ -1321,13 +1386,13 @@ export default function PharmacyDashboard() {
       {/* ADD MEDICINE MODAL */}
       {showAddModal && (
         <div
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[3000] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[3000] flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-med-title"
           onClick={() => !adding && setShowAddModal(false)}
         >
-          <form onSubmit={handleAddMedicine} className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
+          <form onSubmit={handleAddMedicine} className="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 my-4" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h2 id="add-med-title" className="font-display font-bold text-lg text-slate-900">Add Medicine to Inventory</h2>
               <button type="button" onClick={() => setShowAddModal(false)} aria-label="Close modal" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100">
@@ -1335,26 +1400,121 @@ export default function PharmacyDashboard() {
               </button>
             </div>
 
-            <div>
-              <label htmlFor="add-med-select" className="block text-sm font-semibold text-slate-700 mb-1.5">Medicine *</label>
-              <select
-                id="add-med-select"
-                required
-                value={addForm.medicine_id}
-                onChange={e => setAddForm(f => ({ ...f, medicine_id: Number(e.target.value) }))}
-                className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100">
+              <button
+                type="button"
+                onClick={() => setAddMode('catalog')}
+                className={clsx(
+                  'h-9 rounded-lg text-xs font-semibold transition-colors',
+                  addMode === 'catalog' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                )}
               >
-                <option value={0}>Select a medicine...</option>
-                {unaddedMedicines.map(m => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.generic} · {m.dosage_form})
-                  </option>
-                ))}
-              </select>
-              {unaddedMedicines.length === 0 && (
-                <p className="text-xs text-slate-500 mt-1">All catalog medicines are already in your inventory.</p>
-              )}
+                Choose from catalog
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddMode('custom')}
+                className={clsx(
+                  'h-9 rounded-lg text-xs font-semibold transition-colors',
+                  addMode === 'custom' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                )}
+              >
+                Add custom medicine
+              </button>
             </div>
+
+            {addMode === 'catalog' ? (
+              <div>
+                <label htmlFor="add-med-select" className="block text-sm font-semibold text-slate-700 mb-1.5">Medicine *</label>
+                <select
+                  id="add-med-select"
+                  required
+                  value={addForm.medicine_id}
+                  onChange={e => setAddForm(f => ({ ...f, medicine_id: Number(e.target.value) }))}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
+                >
+                  <option value={0}>Select a medicine...</option>
+                  {unaddedMedicines.map(m => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.generic} · {m.dosage_form})
+                    </option>
+                  ))}
+                </select>
+                {unaddedMedicines.length === 0 && (
+                  <p className="text-xs text-slate-500 mt-1">All catalog medicines are in your inventory—use &quot;Add custom medicine&quot; to add a new one.</p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3 border border-slate-200 rounded-xl p-3.5 bg-slate-50">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="cm-name" className="block text-xs font-semibold text-slate-700 mb-1">Medicine / Brand Name *</label>
+                    <input
+                      id="cm-name"
+                      required
+                      placeholder="e.g. Augmentin 625mg"
+                      value={customMedForm.name}
+                      onChange={e => setCustomMedForm(f => ({ ...f, name: e.target.value }))}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cm-generic" className="block text-xs font-semibold text-slate-700 mb-1">Generic Name *</label>
+                    <input
+                      id="cm-generic"
+                      required
+                      placeholder="e.g. Amoxicillin/Clavulanate"
+                      value={customMedForm.generic}
+                      onChange={e => setCustomMedForm(f => ({ ...f, generic: e.target.value }))}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cm-strength" className="block text-xs font-semibold text-slate-700 mb-1">Strength</label>
+                    <input
+                      id="cm-strength"
+                      placeholder="e.g. 625mg"
+                      value={customMedForm.strength}
+                      onChange={e => setCustomMedForm(f => ({ ...f, strength: e.target.value }))}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cm-form" className="block text-xs font-semibold text-slate-700 mb-1">Dosage Form</label>
+                    <select
+                      id="cm-form"
+                      value={customMedForm.dosage_form}
+                      onChange={e => setCustomMedForm(f => ({ ...f, dosage_form: e.target.value }))}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+                    >
+                      {DOSAGE_FORMS.map(df => <option key={df} value={df}>{df}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <div>
+                    <label htmlFor="cm-cat" className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                    <select
+                      id="cm-cat"
+                      value={customMedForm.category}
+                      onChange={e => setCustomMedForm(f => ({ ...f, category: e.target.value }))}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+                    >
+                      {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 mt-4">
+                    <input
+                      type="checkbox"
+                      checked={customMedForm.requires_rx}
+                      onChange={e => setCustomMedForm(f => ({ ...f, requires_rx: e.target.checked }))}
+                      className="w-4 h-4 accent-emerald-700"
+                    />
+                    Requires Prescription (Rx)
+                  </label>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -1367,48 +1527,39 @@ export default function PharmacyDashboard() {
                   value={addForm.quantity}
                   onChange={e => {
                     const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
-                    setAddForm(f => ({ ...f, quantity: qty, status: qty === 0 ? 'out' : f.status === 'out' ? 'available' : f.status }))
+                    const threshold = pharmacy?.low_stock_threshold ?? 10
+                    const nextStatus: StockStatus = qty === 0 ? 'out' : qty <= threshold ? 'low' : 'available'
+                    setAddForm(f => ({ ...f, quantity: qty, status: nextStatus }))
                   }}
                   className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
                 />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Auto status (threshold {pharmacy?.low_stock_threshold ?? 10}):{' '}
+                  <strong>
+                    {addForm.quantity === 0 ? 'Out of Stock' : addForm.quantity <= (pharmacy?.low_stock_threshold ?? 10) ? 'Low Stock' : 'In Stock'}
+                  </strong>
+                </p>
               </div>
               <div>
-                <label htmlFor="add-status" className="block text-sm font-semibold text-slate-700 mb-1.5">Availability Status *</label>
-                <select
-                  id="add-status"
-                  value={addForm.status}
-                  onChange={e => {
-                    const status = e.target.value as StockStatus
-                    setAddForm(f => ({ ...f, status, quantity: status === 'out' ? 0 : f.quantity === 0 ? 1 : f.quantity }))
-                  }}
-                  className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
-                >
-                  <option value="available">In Stock</option>
-                  <option value="low">Low Stock</option>
-                  <option value="out">Out of Stock</option>
-                </select>
+                <label htmlFor="add-price" className="block text-sm font-semibold text-slate-700 mb-1.5">Price in ETB (optional)</label>
+                <input
+                  id="add-price"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  placeholder="Leave blank if varies"
+                  value={addForm.price}
+                  onChange={e => setAddForm(f => ({ ...f, price: e.target.value }))}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                />
               </div>
-            </div>
-
-            <div>
-              <label htmlFor="add-price" className="block text-sm font-semibold text-slate-700 mb-1.5">Price in ETB (optional)</label>
-              <input
-                id="add-price"
-                type="number"
-                min={0}
-                step="0.01"
-                placeholder="Leave blank if price varies"
-                value={addForm.price}
-                onChange={e => setAddForm(f => ({ ...f, price: e.target.value }))}
-                className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
-              />
             </div>
 
             <div className="flex gap-3 pt-2">
               <button type="button" onClick={() => setShowAddModal(false)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50">
                 Cancel
               </button>
-              <button type="submit" disabled={adding || unaddedMedicines.length === 0} className="flex-1 h-10 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-semibold disabled:opacity-50 inline-flex items-center justify-center gap-2">
+              <button type="submit" disabled={adding || (addMode === 'catalog' && unaddedMedicines.length === 0)} className="flex-1 h-10 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-semibold disabled:opacity-50 inline-flex items-center justify-center gap-2">
                 {adding && <Loader2 size={14} className="animate-spin" />} Add Medicine
               </button>
             </div>

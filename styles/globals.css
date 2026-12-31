@@ -55,6 +55,8 @@ body {
 .leaflet-container {
   font-family: 'DM Sans', sans-serif;
   background: #dcebe5;
+  isolation: isolate;
+  z-index: 0 !important;
 }
 
 .leaflet-control-zoom {

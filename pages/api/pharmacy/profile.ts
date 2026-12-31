@@ -44,6 +44,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
   }
 
+  let lowStockThreshold = ctx.pharmacy.low_stock_threshold ?? 10
+  if (body.low_stock_threshold !== undefined && body.low_stock_threshold !== '') {
+    const parsedThreshold = Number(body.low_stock_threshold)
+    if (!Number.isInteger(parsedThreshold) || parsedThreshold < 1 || parsedThreshold > 10000) {
+      return res.status(400).json({ error: 'Low stock threshold must be a whole number between 1 and 10,000.' })
+    }
+    lowStockThreshold = parsedThreshold
+  }
+
   const { data, error } = await ctx.admin
     .from('pharmacies')
     .update({
@@ -53,6 +62,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       area,
       lat,
       lng,
+      low_stock_threshold: lowStockThreshold,
       updated_at: new Date().toISOString(),
     })
     .eq('id', ctx.pharmacy.id)
