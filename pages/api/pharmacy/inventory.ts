@@ -4,6 +4,17 @@ import type { StockStatus } from '../../../lib/data'
 
 const VALID_STATUSES: StockStatus[] = ['available', 'low', 'out']
 
+function normalizeThreshold(raw: unknown): { value: number | null } | { error: string } {
+  if (raw === undefined || raw === null || raw === '') {
+    return { value: null }
+  }
+  const num = Number(raw)
+  if (!Number.isInteger(num) || num < 1 || num > 10000) {
+    return { error: 'Low-stock threshold must be a whole number between 1 and 10,000.' }
+  }
+  return { value: num }
+}
+
 function normalizeStockInput(rawQty: unknown, rawStatus: unknown, rawPrice: unknown, lowStockThreshold = 10, autoStatus = false) {
   const quantity = Number(rawQty)
   if (!Number.isInteger(quantity) || quantity < 0 || quantity > 1000000) {
@@ -68,7 +79,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   if (req.method === 'POST') {
-    const threshold = ctx.pharmacy.low_stock_threshold ?? 10
+    const parsedThreshold = normalizeThreshold(req.body?.low_stock_threshold)
+    if ('error' in parsedThreshold) {
+      return res.status(400).json({ error: parsedThreshold.error })
+    }
+    const threshold = parsedThreshold.value ?? ctx.pharmacy.low_stock_threshold ?? 10
     const parsed = normalizeStockInput(
       req.body?.quantity,
       req.body?.status,
@@ -165,6 +180,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         pharmacy_id: pharmacyId,
         medicine_id: medicineId,
         quantity: parsed.quantity,
+        low_stock_threshold: parsedThreshold.value,
         status: parsed.status,
         price: parsed.price,
         last_updated: new Date().toISOString(),
@@ -185,7 +201,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).json({ error: 'Invalid medicine ID.' })
     }
 
-    const threshold = ctx.pharmacy.low_stock_threshold ?? 10
+    const parsedThreshold = normalizeThreshold(req.body?.low_stock_threshold)
+    if ('error' in parsedThreshold) {
+      return res.status(400).json({ error: parsedThreshold.error })
+    }
+    const threshold = parsedThreshold.value ?? ctx.pharmacy.low_stock_threshold ?? 10
     const parsed = normalizeStockInput(
       req.body?.quantity,
       req.body?.status,
@@ -201,6 +221,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .from('pharmacy_inventory')
       .update({
         quantity: parsed.quantity,
+        low_stock_threshold: parsedThreshold.value,
         status: parsed.status,
         price: parsed.price,
         last_updated: new Date().toISOString(),

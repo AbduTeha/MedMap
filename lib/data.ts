@@ -76,6 +76,7 @@ export interface InventoryItem {
   pharmacy_id: number
   medicine_id: number
   quantity: number
+  low_stock_threshold?: number | null
   status: StockStatus
   price: number | null
   last_updated: string

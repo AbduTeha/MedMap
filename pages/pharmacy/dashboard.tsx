@@ -42,6 +42,7 @@ interface InventoryWithMed extends InventoryItem {
 interface EditRow {
   medicine_id: number
   quantity: number
+  low_stock_threshold: string
   status: StockStatus
   price: string
 }
@@ -76,9 +77,10 @@ export default function PharmacyDashboard() {
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [addMode, setAddMode] = useState<'catalog' | 'custom'>('catalog')
-  const [addForm, setAddForm] = useState<{ medicine_id: number; quantity: number; status: StockStatus; price: string }>({
+  const [addForm, setAddForm] = useState<{ medicine_id: number; quantity: number; low_stock_threshold: string; status: StockStatus; price: string }>({
     medicine_id: 0,
     quantity: 10,
+    low_stock_threshold: '',
     status: 'available',
     price: '',
   })
@@ -327,9 +329,17 @@ export default function PharmacyDashboard() {
       return
     }
     if (editRow.price !== '' && Number(editRow.price) < 0) {
-      toast.error('Price cannot be negative.')
+      notifyError('Price cannot be negative.')
       return
     }
+    const customThreshold = editRow.low_stock_threshold === '' ? null : Number(editRow.low_stock_threshold)
+    if (customThreshold !== null && (!Number.isInteger(customThreshold) || customThreshold < 1 || customThreshold > 10000)) {
+      notifyError('Low-stock alert threshold must be between 1 and 10,000 (or leave blank for default).')
+      return
+    }
+    const effectiveThreshold = customThreshold ?? pharmacy?.low_stock_threshold ?? 10
+    const nextStatus: StockStatus =
+      editRow.quantity === 0 ? 'out' : editRow.quantity <= effectiveThreshold ? 'low' : 'available'
 
     setSavingEdit(true)
     try {
@@ -340,7 +350,9 @@ export default function PharmacyDashboard() {
         body: JSON.stringify({
           medicine_id: editRow.medicine_id,
           quantity: editRow.quantity,
-          status: editRow.quantity === 0 ? 'out' : editRow.status,
+          low_stock_threshold: customThreshold,
+          status: editRow.status === 'out' && editRow.quantity > 0 ? nextStatus : editRow.status,
+          auto_status: true,
           price: editRow.price === '' ? null : Number(editRow.price),
         }),
       })
@@ -379,7 +391,13 @@ export default function PharmacyDashboard() {
       return
     }
 
-    const threshold = pharmacy?.low_stock_threshold ?? 10
+    const customThreshold = addForm.low_stock_threshold === '' ? null : Number(addForm.low_stock_threshold)
+    if (customThreshold !== null && (!Number.isInteger(customThreshold) || customThreshold < 1 || customThreshold > 10000)) {
+      notifyError('Low-stock alert threshold must be between 1 and 10,000 (or leave blank for default).')
+      return
+    }
+
+    const threshold = customThreshold ?? pharmacy?.low_stock_threshold ?? 10
     const computedStatus: StockStatus =
       addForm.quantity === 0 ? 'out' : addForm.quantity <= threshold ? 'low' : 'available'
 
@@ -392,6 +410,7 @@ export default function PharmacyDashboard() {
         body: JSON.stringify({
           ...(addMode === 'custom' ? { custom_medicine: customMedForm } : { medicine_id: addForm.medicine_id }),
           quantity: addForm.quantity,
+          low_stock_threshold: customThreshold,
           status: computedStatus,
           auto_status: true,
           price: addForm.price === '' ? null : Number(addForm.price),
@@ -409,7 +428,7 @@ export default function PharmacyDashboard() {
       }
       setShowAddModal(false)
       setAddMode('catalog')
-      setAddForm({ medicine_id: 0, quantity: 10, status: 'available', price: '' })
+      setAddForm({ medicine_id: 0, quantity: 10, low_stock_threshold: '', status: 'available', price: '' })
       setCustomMedForm({ name: '', generic: '', strength: '', dosage_form: 'Tablet', category: 'Other', requires_rx: false, description: '' })
       notifySuccess('Medicine added to inventory!', { celebrate: true })
     } catch {
@@ -1037,27 +1056,60 @@ export default function PharmacyDashboard() {
                             </td>
                             <td className="px-4 py-3">
                               {isEditing ? (
-                                <input
-                                  aria-label="Quantity"
-                                  type="number"
-                                  min={0}
-                                  value={editRow.quantity}
-                                  onChange={e => {
-                                    const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
-                                    setEditRow(r =>
-                                      r
-                                        ? {
-                                            ...r,
-                                            quantity: qty,
-                                            status: qty === 0 ? 'out' : r.status === 'out' ? 'available' : r.status,
-                                          }
-                                        : r
-                                    )
-                                  }}
-                                  className="h-9 w-20 px-2 border border-slate-300 rounded-lg text-xs"
-                                />
+                                <div className="space-y-1">
+                                  <input
+                                    aria-label="Quantity"
+                                    type="number"
+                                    min={0}
+                                    value={editRow.quantity}
+                                    onChange={e => {
+                                      const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
+                                      const effT = editRow.low_stock_threshold === '' ? (pharmacy.low_stock_threshold ?? 10) : (parseInt(editRow.low_stock_threshold, 10) || 10)
+                                      setEditRow(r =>
+                                        r
+                                          ? {
+                                              ...r,
+                                              quantity: qty,
+                                              status: qty === 0 ? 'out' : qty <= effT ? 'low' : 'available',
+                                            }
+                                          : r
+                                      )
+                                    }}
+                                    className="h-8 w-20 px-2 border border-slate-300 rounded-lg text-xs"
+                                  />
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[10px] text-slate-500">Low≤</span>
+                                    <input
+                                      aria-label="Low-stock threshold"
+                                      type="number"
+                                      min={1}
+                                      max={10000}
+                                      placeholder={String(pharmacy.low_stock_threshold ?? 10)}
+                                      value={editRow.low_stock_threshold}
+                                      onChange={e => {
+                                        const val = e.target.value
+                                        const effT = val === '' ? (pharmacy.low_stock_threshold ?? 10) : (parseInt(val, 10) || 10)
+                                        setEditRow(r =>
+                                          r
+                                            ? {
+                                                ...r,
+                                                low_stock_threshold: val,
+                                                status: r.quantity === 0 ? 'out' : r.quantity <= effT ? 'low' : 'available',
+                                              }
+                                            : r
+                                        )
+                                      }}
+                                      className="h-7 w-16 px-1.5 border border-slate-300 rounded-md text-[11px]"
+                                    />
+                                  </div>
+                                </div>
                               ) : (
-                                <span className="font-semibold text-slate-800">{item.quantity}</span>
+                                <div>
+                                  <span className="font-semibold text-slate-800">{item.quantity}</span>
+                                  <div className="text-[10px] text-slate-500">
+                                    Low ≤ {item.low_stock_threshold ?? pharmacy.low_stock_threshold ?? 10}
+                                  </div>
+                                </div>
                               )}
                             </td>
                             <td className="px-4 py-3">
@@ -1110,6 +1162,7 @@ export default function PharmacyDashboard() {
                                         setEditRow({
                                           medicine_id: item.medicine_id,
                                           quantity: item.quantity,
+                                          low_stock_threshold: item.low_stock_threshold ? String(item.low_stock_threshold) : '',
                                           status: item.status,
                                           price: item.price !== null && item.price !== undefined ? String(item.price) : '',
                                         })
@@ -1166,18 +1219,6 @@ export default function PharmacyDashboard() {
                         {isEditing ? (
                           <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
                             <div>
-                              <label className="text-[11px] font-semibold text-slate-600 block mb-1">Status</label>
-                              <select
-                                value={editRow.status}
-                                onChange={e => setEditRow(r => (r ? { ...r, status: e.target.value as StockStatus } : r))}
-                                className="w-full h-9 px-2 border border-slate-300 rounded-lg text-xs bg-white"
-                              >
-                                <option value="available">In Stock</option>
-                                <option value="low">Low</option>
-                                <option value="out">Out</option>
-                              </select>
-                            </div>
-                            <div>
                               <label className="text-[11px] font-semibold text-slate-600 block mb-1">Qty</label>
                               <input
                                 type="number"
@@ -1185,8 +1226,21 @@ export default function PharmacyDashboard() {
                                 value={editRow.quantity}
                                 onChange={e => {
                                   const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
-                                  setEditRow(r => (r ? { ...r, quantity: qty, status: qty === 0 ? 'out' : r.status } : r))
+                                  const effT = editRow.low_stock_threshold === '' ? (pharmacy.low_stock_threshold ?? 10) : (parseInt(editRow.low_stock_threshold, 10) || 10)
+                                  setEditRow(r => (r ? { ...r, quantity: qty, status: qty === 0 ? 'out' : qty <= effT ? 'low' : 'available' } : r))
                                 }}
+                                className="w-full h-9 px-2 border border-slate-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-semibold text-slate-600 block mb-1">Low ≤</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={10000}
+                                placeholder={String(pharmacy.low_stock_threshold ?? 10)}
+                                value={editRow.low_stock_threshold}
+                                onChange={e => setEditRow(r => (r ? { ...r, low_stock_threshold: e.target.value } : r))}
                                 className="w-full h-9 px-2 border border-slate-300 rounded-lg text-xs"
                               />
                             </div>
@@ -1224,6 +1278,7 @@ export default function PharmacyDashboard() {
                                   setEditRow({
                                     medicine_id: item.medicine_id,
                                     quantity: item.quantity,
+                                    low_stock_threshold: item.low_stock_threshold ? String(item.low_stock_threshold) : '',
                                     status: item.status,
                                     price: item.price !== null && item.price !== undefined ? String(item.price) : '',
                                   })
@@ -1686,7 +1741,7 @@ export default function PharmacyDashboard() {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label htmlFor="add-qty" className="block text-sm font-semibold text-slate-700 mb-1.5">Quantity *</label>
                 <input
@@ -1697,33 +1752,53 @@ export default function PharmacyDashboard() {
                   value={addForm.quantity}
                   onChange={e => {
                     const qty = Math.max(0, parseInt(e.target.value, 10) || 0)
-                    const threshold = pharmacy?.low_stock_threshold ?? 10
+                    const threshold = addForm.low_stock_threshold === '' ? (pharmacy?.low_stock_threshold ?? 10) : (parseInt(addForm.low_stock_threshold, 10) || 10)
                     const nextStatus: StockStatus = qty === 0 ? 'out' : qty <= threshold ? 'low' : 'available'
                     setAddForm(f => ({ ...f, quantity: qty, status: nextStatus }))
                   }}
                   className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Auto status (threshold {pharmacy?.low_stock_threshold ?? 10}):{' '}
-                  <strong>
-                    {addForm.quantity === 0 ? 'Out of Stock' : addForm.quantity <= (pharmacy?.low_stock_threshold ?? 10) ? 'Low Stock' : 'In Stock'}
-                  </strong>
-                </p>
               </div>
               <div>
-                <label htmlFor="add-price" className="block text-sm font-semibold text-slate-700 mb-1.5">Price in ETB (optional)</label>
+                <label htmlFor="add-threshold" className="block text-sm font-semibold text-slate-700 mb-1.5">
+                  Low Stock ≤
+                </label>
+                <input
+                  id="add-threshold"
+                  type="number"
+                  min={1}
+                  max={10000}
+                  placeholder={`Default: ${pharmacy?.low_stock_threshold ?? 10}`}
+                  value={addForm.low_stock_threshold}
+                  onChange={e => setAddForm(f => ({ ...f, low_stock_threshold: e.target.value }))}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="add-price" className="block text-sm font-semibold text-slate-700 mb-1.5">Price (ETB)</label>
                 <input
                   id="add-price"
                   type="number"
                   min={0}
                   step="0.01"
-                  placeholder="Leave blank if varies"
+                  placeholder="Optional"
                   value={addForm.price}
                   onChange={e => setAddForm(f => ({ ...f, price: e.target.value }))}
                   className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm"
                 />
               </div>
             </div>
+            <p className="text-[11px] text-slate-500">
+              Status for this medicine:{' '}
+              <strong>
+                {addForm.quantity === 0
+                  ? 'Out of Stock'
+                  : addForm.quantity <= (addForm.low_stock_threshold === '' ? (pharmacy?.low_stock_threshold ?? 10) : (parseInt(addForm.low_stock_threshold, 10) || 10))
+                    ? 'Low Stock'
+                    : 'In Stock'}
+              </strong>{' '}
+              (low-stock alert at ≤ {addForm.low_stock_threshold === '' ? (pharmacy?.low_stock_threshold ?? 10) : addForm.low_stock_threshold} units)
+            </p>
 
             <div className="flex gap-3 pt-2">
               <button type="button" onClick={() => setShowAddModal(false)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50">
