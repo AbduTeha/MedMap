@@ -126,6 +126,10 @@ export default function PharmacyDashboard() {
   const resubmitFileRef = useRef<HTMLInputElement>(null)
 
   const [previewLoading, setPreviewLoading] = useState(false)
+  const [replacingLicense, setReplacingLicense] = useState(false)
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false)
+  const [deletingAccount, setDeletingAccount] = useState(false)
+  const replaceLicenseInputRef = useRef<HTMLInputElement>(null)
 
   useUnsavedChanges(Boolean(editRow) || profileDirty)
 
@@ -239,15 +243,80 @@ export default function PharmacyDashboard() {
       const res = await fetch('/api/pharmacy/license-url', { headers })
       const data = await res.json()
       if (!res.ok || !data.signedUrl) {
-        toast.error(data.error || 'Could not open license preview.')
+        notifyError(data.error || 'Could not open license preview.')
         setPreviewLoading(false)
         return
       }
       window.open(data.signedUrl, '_blank', 'noopener,noreferrer')
     } catch {
-      toast.error('Network error while generating preview link.')
+      notifyError('We could not connect. Check your internet connection and try again.')
     } finally {
       setPreviewLoading(false)
+    }
+  }
+
+  const handleReplaceLicense = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) {
+      notifyError('Use JPG, PNG, WebP, or PDF.')
+      e.target.value = ''
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      notifyError('File must be 5 MB or smaller.')
+      e.target.value = ''
+      return
+    }
+    setReplacingLicense(true)
+    const reader = new FileReader()
+    reader.onload = async () => {
+      try {
+        const result = String(reader.result || '')
+        const base64 = result.includes(',') ? result.split(',')[1] : result
+        const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+        const res = await fetch('/api/pharmacy/license', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            license_file: { name: file.name, type: file.type, size: file.size, base64 },
+          }),
+        })
+        const data = await res.json()
+        if (!res.ok) {
+          notifyError(data.error || 'Could not upload replacement license.')
+          return
+        }
+        await refreshAuth()
+        notifySuccess('License file updated!', { celebrate: true })
+      } catch {
+        notifyError('We could not connect. Check your internet connection and try again.')
+      } finally {
+        setReplacingLicense(false)
+        if (replaceLicenseInputRef.current) replaceLicenseInputRef.current.value = ''
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handleDeletePharmacyAccount = async () => {
+    setDeletingAccount(true)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/auth/me', { method: 'DELETE', headers })
+      const data = await res.json()
+      if (!res.ok) {
+        notifyError(data.error || 'Could not delete your pharmacy account.')
+        setDeletingAccount(false)
+        return
+      }
+      await signOut()
+      setShowDeleteAccount(false)
+      notifySuccess('Your pharmacy and account have been deleted.')
+      router.push('/')
+    } catch {
+      notifyError('We could not connect. Check your internet connection and try again.')
+      setDeletingAccount(false)
     }
   }
 
@@ -1442,9 +1511,42 @@ export default function PharmacyDashboard() {
                     className="w-full h-10 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center justify-center gap-2"
                   >
                     {previewLoading ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-                    View Verified License <ExternalLink size={12} />
+                    View Current License <ExternalLink size={12} />
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => replaceLicenseInputRef.current?.click()}
+                  disabled={replacingLicense}
+                  className="w-full h-10 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {replacingLicense ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                  Replace License Document
+                </button>
+                <input
+                  ref={replaceLicenseInputRef}
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  onChange={handleReplaceLicense}
+                  className="sr-only"
+                />
+
+                <div className="pt-4 mt-2 border-t border-slate-100 space-y-2">
+                  <Link
+                    href="/auth/profile"
+                    className="w-full h-9 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center"
+                  >
+                    Edit Owner Account &amp; Password
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteAccount(true)}
+                    className="w-full h-9 rounded-xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Trash2 size={13} /> Delete Pharmacy &amp; Account
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1643,6 +1745,17 @@ export default function PharmacyDashboard() {
         loading={deleting}
         onConfirm={handleDeleteConfirm}
         onCancel={() => !deleting && setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={showDeleteAccount}
+        title="Delete pharmacy & account permanently?"
+        description={`This will permanently remove ${pharmacy.name}, all of its inventory entries, uploaded license files, and your login account. This cannot be undone.`}
+        confirmLabel="Yes, Delete Permanently"
+        variant="danger"
+        loading={deletingAccount}
+        onConfirm={handleDeletePharmacyAccount}
+        onCancel={() => !deletingAccount && setShowDeleteAccount(false)}
       />
     </>
   )

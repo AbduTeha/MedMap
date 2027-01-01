@@ -117,10 +117,11 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
           </button>
           {user && profile ? (
             <>
-              <div
+              <Link
+                href="/auth/profile"
                 className={clsx(
-                  'h-9 px-3 rounded-xl border text-xs inline-flex items-center gap-2',
-                  dark ? 'border-slate-700 bg-slate-800 text-slate-200' : 'border-slate-200 bg-slate-50 text-slate-700'
+                  'h-9 px-3 rounded-xl border text-xs inline-flex items-center gap-2 transition-colors',
+                  dark ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                 )}
               >
                 <User size={13} aria-hidden="true" />
@@ -128,7 +129,7 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
                 <span className="px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-600 text-[10px] font-bold uppercase">
                   {profile.role}
                 </span>
-              </div>
+              </Link>
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -212,10 +213,14 @@ export default function Navbar({ dark = false, subtitle = 'Live medicine availab
           <div className="pt-2 border-t border-slate-200/30 flex flex-col gap-2">
             {user && profile ? (
               <>
-                <div className="px-3 py-2 rounded-xl bg-slate-100/10 text-xs flex items-center justify-between">
-                  <span className="truncate font-medium">{profile.full_name || profile.email}</span>
-                  <span className="uppercase font-bold text-emerald-600">{profile.role}</span>
-                </div>
+                <Link
+                  href="/auth/profile"
+                  onClick={() => setMobileOpen(false)}
+                  className="px-3 py-2.5 rounded-xl bg-slate-100 text-xs flex items-center justify-between text-slate-800 font-semibold"
+                >
+                  <span className="truncate">My Profile — {profile.full_name || profile.email}</span>
+                  <span className="uppercase font-bold text-emerald-700">{profile.role}</span>
+                </Link>
                 <button
                   type="button"
                   onClick={handleSignOut}

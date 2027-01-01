@@ -66,6 +66,53 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).json({ profile: data })
   }
 
-  res.setHeader('Allow', 'GET, PATCH')
+  if (req.method === 'DELETE') {
+    const ctx = await authenticateRequest(req, res)
+    if (!ctx) return
+
+    if (ctx.profile.role === 'admin') {
+      return res.status(400).json({
+        error: 'Administrator accounts cannot be deleted from here. Ask another administrator to update your role first.',
+      })
+    }
+
+    try {
+      // If pharmacy owner, clean up stored license files & pharmacy record first
+      if (ctx.profile.role === 'pharmacy') {
+        const { data: pharmacy } = await ctx.admin
+          .from('pharmacies')
+          .select('id')
+          .eq('owner_user_id', ctx.user.id)
+          .maybeSingle()
+
+        if (pharmacy) {
+          const { data: licenses } = await ctx.admin
+            .from('pharmacy_licenses')
+            .select('storage_bucket, storage_path')
+            .eq('pharmacy_id', pharmacy.id)
+
+          if (licenses && licenses.length > 0) {
+            const paths = licenses.map(l => l.storage_path).filter(Boolean)
+            if (paths.length > 0) {
+              await ctx.admin.storage.from('pharmacy-licenses').remove(paths)
+            }
+          }
+
+          await ctx.admin.from('pharmacies').delete().eq('id', pharmacy.id)
+        }
+      }
+
+      const { error: delErr } = await ctx.admin.auth.admin.deleteUser(ctx.user.id)
+      if (delErr) {
+        return res.status(500).json({ error: 'We could not delete your account right now. Please try again.' })
+      }
+
+      return res.status(200).json({ ok: true })
+    } catch {
+      return res.status(500).json({ error: 'An error occurred while deleting your account. Please try again.' })
+    }
+  }
+
+  res.setHeader('Allow', 'GET, PATCH, DELETE')
   return res.status(405).json({ error: 'Method not allowed' })
 }
