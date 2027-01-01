@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { MapContainer, Marker, Popup, TileLayer, CircleMarker, useMap } from 'react-leaflet'
+import { MapContainer, Marker, Popup, TileLayer, CircleMarker, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import { formatLastUpdated, type DisplayStockStatus } from '../lib/data'
 
@@ -29,6 +29,8 @@ interface Props {
   onSelectPharm: (id: number) => void
   center: { lat: number; lng: number }
   userCoords?: { lat: number; lng: number } | null
+  pickLocationMode?: boolean
+  onPickLocation?: (coords: { lat: number; lng: number }) => void
 }
 
 const STATUS_COLORS: Record<DisplayStockStatus, string> = {
@@ -78,6 +80,26 @@ function createPin(status: DisplayStockStatus, selected: boolean) {
   })
 }
 
+function MapClickPicker({
+  enabled,
+  onPick,
+}: {
+  enabled: boolean
+  onPick?: (coords: { lat: number; lng: number }) => void
+}) {
+  useMapEvents({
+    click(e) {
+      if (enabled && onPick) {
+        onPick({
+          lat: Number(e.latlng.lat.toFixed(6)),
+          lng: Number(e.latlng.lng.toFixed(6)),
+        })
+      }
+    },
+  })
+  return null
+}
+
 function FlyTo({
   pharmacies,
   medId,
@@ -117,6 +139,8 @@ export default function MapView({
   onSelectPharm,
   center,
   userCoords,
+  pickLocationMode = false,
+  onPickLocation,
 }: Props) {
   const mappable = pharmacies.filter(
     (p): p is MapPharmacyItem & { lat: number; lng: number } => p.lat !== null && p.lng !== null
@@ -127,7 +151,7 @@ export default function MapView({
       <MapContainer
         center={[center.lat, center.lng]}
         zoom={12}
-        style={{ width: '100%', height: '100%' }}
+        style={{ width: '100%', height: '100%', cursor: pickLocationMode ? 'crosshair' : undefined }}
         zoomControl
         scrollWheelZoom
       >
@@ -136,6 +160,7 @@ export default function MapView({
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           maxZoom={19}
         />
+        <MapClickPicker enabled={pickLocationMode} onPick={onPickLocation} />
         <FlyTo pharmacies={mappable} medId={selectedMedId} selectedPharmId={selectedPharmId} />
 
         {userCoords && (
@@ -222,6 +247,12 @@ export default function MapView({
             )
           })}
       </MapContainer>
+
+      {pickLocationMode && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-lg pointer-events-none">
+          Click anywhere on the map to set your location
+        </div>
+      )}
 
       {/* Clear map legend & count */}
       {selectedMedId && (

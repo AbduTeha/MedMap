@@ -94,6 +94,8 @@ export default function Home() {
   const [selectedPharmId, setSelectedPharmId] = useState<number | null>(null)
 
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null)
+  const [locationSource, setLocationSource] = useState<'gps' | 'map' | 'default'>('default')
+  const [pickLocationMode, setPickLocationMode] = useState(false)
   const [locating, setLocating] = useState(false)
   const [mobileView, setMobileView] = useState<'list' | 'map'>('list')
 
@@ -128,15 +130,45 @@ export default function Home() {
     }
   }, [])
 
-  // Load saved favorites & search history
+  // Load saved favorites, search history & remembered location; otherwise auto-request GPS once
   useEffect(() => {
     try {
       const favRaw = localStorage.getItem('medmap_favorites')
       if (favRaw) setFavorites(JSON.parse(favRaw))
       const histRaw = localStorage.getItem('medmap_history')
       if (histRaw) setRecentSearches(JSON.parse(histRaw))
+      const locRaw = localStorage.getItem('medmap_user_location')
+      if (locRaw) {
+        const parsed = JSON.parse(locRaw)
+        if (typeof parsed?.lat === 'number' && typeof parsed?.lng === 'number') {
+          setUserCoords({ lat: parsed.lat, lng: parsed.lng })
+          setLocationSource(parsed.source === 'map' ? 'map' : 'gps')
+          return
+        }
+      }
     } catch {
       // Ignore storage errors
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      setLocating(true)
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const coords = { lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) }
+          setUserCoords(coords)
+          setLocationSource('gps')
+          try {
+            localStorage.setItem('medmap_user_location', JSON.stringify({ ...coords, source: 'gps' }))
+          } catch {
+            // Ignore storage errors
+          }
+          setLocating(false)
+        },
+        () => {
+          setLocating(false)
+        },
+        { timeout: 6000, maximumAge: 120000 }
+      )
     }
   }, [])
 
@@ -289,17 +321,43 @@ export default function Home() {
   }
 
   const requestUserLocation = () => {
-    if (!navigator.geolocation) return
+    if (!navigator.geolocation) {
+      notifyError('GPS location is not supported by your browser. Try picking your spot on the map.')
+      return
+    }
     setLocating(true)
+    setPickLocationMode(false)
     navigator.geolocation.getCurrentPosition(
       pos => {
-        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+        const coords = { lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) }
+        setUserCoords(coords)
+        setLocationSource('gps')
+        try {
+          localStorage.setItem('medmap_user_location', JSON.stringify({ ...coords, source: 'gps' }))
+        } catch {
+          // Ignore storage errors
+        }
         setLocating(false)
+        notifySuccess('Pharmacies are now sorted by distance from your GPS location.')
       },
       () => {
         setLocating(false)
-      }
+        notifyError('Could not access GPS. Click "Pin on map" to choose your location manually.')
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
     )
+  }
+
+  const handlePickMapLocation = (coords: { lat: number; lng: number }) => {
+    setUserCoords(coords)
+    setLocationSource('map')
+    setPickLocationMode(false)
+    try {
+      localStorage.setItem('medmap_user_location', JSON.stringify({ ...coords, source: 'map' }))
+    } catch {
+      // Ignore storage errors
+    }
+    notifySuccess('Location pinned! Pharmacies are now sorted closest to your pin.')
   }
 
   const refOrigin = userCoords || CITY_CENTER
@@ -498,15 +556,38 @@ export default function Home() {
               )}
             </div>
 
-            <div className="flex items-center justify-between sm:justify-end gap-2">
+            <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={requestUserLocation}
                 disabled={locating}
-                className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                className={clsx(
+                  'h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors',
+                  locationSource === 'gps'
+                    ? 'border-blue-300 bg-blue-50 text-blue-800'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                )}
               >
-                {locating ? <Loader2 size={14} className="animate-spin" /> : <LocateFixed size={14} className="text-emerald-700" />}
-                {userCoords ? 'Using your location' : 'Use my location'}
+                {locating ? <Loader2 size={14} className="animate-spin" /> : <LocateFixed size={14} className={locationSource === 'gps' ? 'text-blue-700' : 'text-emerald-700'} />}
+                {locationSource === 'gps' ? 'Using GPS' : 'Use my GPS'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !pickLocationMode
+                  setPickLocationMode(next)
+                  if (next) setMobileView('map')
+                }}
+                className={clsx(
+                  'h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors',
+                  pickLocationMode || locationSource === 'map'
+                    ? 'border-blue-500 bg-blue-600 text-white'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                )}
+              >
+                <MapPin size={14} />
+                {pickLocationMode ? 'Cancel pinning' : 'Pin on map'}
               </button>
 
               <div className="xl:hidden inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
@@ -644,7 +725,9 @@ export default function Home() {
                         onChange={e => setSortBy(e.target.value as SortType)}
                         className="h-9 px-2.5 border border-slate-200 rounded-xl text-xs bg-white text-slate-700"
                       >
-                        <option value="distance">Sort: Nearest {userCoords ? '(GPS)' : '(City center)'}</option>
+                        <option value="distance">
+                          Sort: Nearest ({locationSource === 'gps' ? 'Your GPS' : locationSource === 'map' ? 'Pinned spot' : 'City center'})
+                        </option>
                         <option value="price">Sort: Lowest Price</option>
                         <option value="name">Sort: Pharmacy Name (A–Z)</option>
                       </select>
@@ -920,9 +1003,11 @@ export default function Home() {
               }}
               center={refOrigin}
               userCoords={userCoords}
+              pickLocationMode={pickLocationMode}
+              onPickLocation={handlePickMapLocation}
             />
 
-            {!selectedMed && (
+            {!selectedMed && !pickLocationMode && (
               <div className="absolute inset-0 pointer-events-none flex items-start justify-center p-6">
                 <div className="rounded-2xl border border-white/80 bg-white/90 backdrop-blur-xl shadow-lg px-4 py-3 text-center">
                   <div className="text-[11px] uppercase tracking-widest text-slate-500">Addis Ababa</div>
