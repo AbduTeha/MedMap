@@ -30,7 +30,7 @@ export default function CustomerRegister() {
     !needsConfirmation &&
       (form.full_name || form.email || form.phone || form.password || form.confirm_password)
   )
-  useUnsavedChanges(isDirty)
+  const { allowNavigation } = useUnsavedChanges(isDirty)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -89,6 +89,7 @@ export default function CustomerRegister() {
       if (signInError) {
         setNeedsConfirmation(false)
         setLoading(false)
+        allowNavigation()
         notifySuccess('Account created! Please sign in with your email and password.')
         router.push('/auth/login')
         return
@@ -96,6 +97,7 @@ export default function CustomerRegister() {
 
       await refreshAuth()
       setLoading(false)
+      allowNavigation()
       notifySuccess('Account created! Welcome to MedMap.', { celebrate: true })
       router.push('/')
     } catch {

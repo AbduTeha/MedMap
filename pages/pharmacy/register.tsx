@@ -74,7 +74,7 @@ export default function PharmacyRegister() {
         form.license_number ||
         selectedFile)
   )
-  useUnsavedChanges(isDirty)
+  const { allowNavigation } = useUnsavedChanges(isDirty)
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setError('')
@@ -238,6 +238,7 @@ export default function PharmacyRegister() {
 
       setUploadProgress(100)
       setLoading(false)
+      allowNavigation()
       setSubmitted(true)
       window.scrollTo({ top: 0, behavior: 'smooth' })
       notifySuccess('Application submitted for verification!', { celebrate: true })

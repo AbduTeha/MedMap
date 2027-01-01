@@ -30,7 +30,7 @@ export default function CustomerProfilePage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
-  useUnsavedChanges(dirty)
+  const { allowNavigation } = useUnsavedChanges(dirty)
 
   useEffect(() => {
     if (authLoading) return
@@ -125,6 +125,7 @@ export default function CustomerProfilePage() {
       }
       await signOut()
       setShowDeleteDialog(false)
+      allowNavigation()
       notifySuccess('Your account has been permanently deleted.')
       router.push('/')
     } catch {
