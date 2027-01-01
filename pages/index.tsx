@@ -24,6 +24,7 @@ import {
 } from '../lib/data'
 import { getAuthHeaders, isSupabaseConfigured } from '../lib/supabase'
 import { notifySuccess, notifyError } from '../lib/notify'
+import { usePreferences } from '../lib/preferencesContext'
 
 const MapView = dynamic(() => import('../components/MapView'), {
   ssr: false,
@@ -64,6 +65,13 @@ const STATUS_CONFIG: Record<
 }
 
 export default function Home() {
+  const { t } = usePreferences()
+  const statusLabel: Record<DisplayStockStatus, string> = {
+    available: t('inStock'),
+    low: t('lowStock'),
+    out: t('outOfStock'),
+    unconfirmed: t('notConfirmed'),
+  }
   const [query, setQuery] = useState('')
   const [suggestions, setSuggestions] = useState<Medicine[]>([])
   const [fuzzySuggestions, setFuzzySuggestions] = useState<Medicine[]>([])
@@ -477,7 +485,7 @@ export default function Home() {
                 onChange={e => setQuery(e.target.value)}
                 onKeyDown={handleInputKeyDown}
                 onFocus={() => suggestions.length > 0 && setShowAC(true)}
-                placeholder="Search by brand or generic name (e.g. Amoxicillin, Paracetamol)..."
+                placeholder={t('searchPlaceholder')}
                 className="w-full h-11 pl-11 pr-10 rounded-2xl border border-slate-300 bg-white text-sm shadow-sm outline-none transition focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
               />
               {loadingSuggestions ? (
@@ -531,11 +539,11 @@ export default function Home() {
                   ) : (
                     <div className="p-4 space-y-2.5 text-sm">
                       <p className="text-slate-700 font-medium">
-                        No medicine found with this name. Check the spelling or try another name.
+                        {t('noMedicineFound')}
                       </p>
                       {fuzzySuggestions.length > 0 && (
                         <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                          <p className="text-xs font-semibold text-slate-500">Did you mean (verified catalog matches)?</p>
+                          <p className="text-xs font-semibold text-slate-500">{t('didYouMean')}</p>
                           <div className="flex flex-wrap gap-1.5">
                             {fuzzySuggestions.map(fm => (
                               <button
@@ -569,7 +577,7 @@ export default function Home() {
                 )}
               >
                 {locating ? <Loader2 size={14} className="animate-spin" /> : <LocateFixed size={14} className={locationSource === 'gps' ? 'text-blue-700' : 'text-emerald-700'} />}
-                {locationSource === 'gps' ? 'Using GPS' : 'Use my GPS'}
+                {locationSource === 'gps' ? t('usingGps') : t('useGps')}
               </button>
 
               <button
@@ -587,7 +595,7 @@ export default function Home() {
                 )}
               >
                 <MapPin size={14} />
-                {pickLocationMode ? 'Cancel pinning' : 'Pin on map'}
+                {pickLocationMode ? t('cancelPinning') : t('pinOnMap')}
               </button>
 
               <div className="xl:hidden inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
@@ -599,7 +607,7 @@ export default function Home() {
                     mobileView === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                   )}
                 >
-                  <List size={13} /> List
+                  <List size={13} /> {t('viewList')}
                 </button>
                 <button
                   type="button"
@@ -609,7 +617,7 @@ export default function Home() {
                     mobileView === 'map' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                   )}
                 >
-                  <MapIcon size={13} /> Map
+                  <MapIcon size={13} /> {t('viewMap')}
                 </button>
               </div>
             </div>
@@ -638,7 +646,7 @@ export default function Home() {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold mb-2">
-                        <ShieldCheck size={12} /> Verified pharmacy listings
+                        <ShieldCheck size={12} /> {t('verifiedListings')}
                       </div>
                       <h1 className="font-display font-extrabold text-2xl text-slate-900 tracking-tight">
                         {selectedMed.name}
@@ -665,11 +673,11 @@ export default function Home() {
                         )}
                       >
                         <Star size={12} className={favorites.some(f => f.id === selectedMed.id) ? 'fill-amber-500 text-amber-500' : ''} />
-                        {favorites.some(f => f.id === selectedMed.id) ? 'Saved' : 'Save'}
+                        {favorites.some(f => f.id === selectedMed.id) ? t('saved') : t('save')}
                       </button>
                       {selectedMed.requires_rx && (
                         <span className="text-[11px] bg-orange-50 text-orange-800 border border-orange-200 px-2.5 py-1 rounded-full font-semibold">
-                          Rx Required
+                          {t('rxRequired')}
                         </span>
                       )}
                     </div>
@@ -677,15 +685,15 @@ export default function Home() {
 
                   <div className="grid grid-cols-3 gap-2">
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5">
-                      <div className="text-[11px] font-medium text-emerald-800">In Stock</div>
+                      <div className="text-[11px] font-medium text-emerald-800">{t('inStock')}</div>
                       <div className="text-xl font-extrabold text-emerald-900">{counts.available}</div>
                     </div>
                     <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5">
-                      <div className="text-[11px] font-medium text-amber-800">Low Stock</div>
+                      <div className="text-[11px] font-medium text-amber-800">{t('lowStock')}</div>
                       <div className="text-xl font-extrabold text-amber-900">{counts.low}</div>
                     </div>
                     <div className="rounded-xl bg-slate-100 border border-slate-200 p-2.5">
-                      <div className="text-[11px] font-medium text-slate-700">Total Verified</div>
+                      <div className="text-[11px] font-medium text-slate-700">{t('totalVerified')}</div>
                       <div className="text-xl font-extrabold text-slate-900">{mappedResults.length}</div>
                     </div>
                   </div>
@@ -704,7 +712,7 @@ export default function Home() {
                               : 'border-slate-200 text-slate-700 bg-white hover:border-emerald-400'
                           )}
                         >
-                          {f === 'all' ? 'All' : STATUS_CONFIG[f].label}
+                          {f === 'all' ? t('all') : statusLabel[f]}
                         </button>
                       ))}
                     </div>
@@ -716,7 +724,7 @@ export default function Home() {
                         onChange={e => setFilterArea(e.target.value)}
                         className="h-9 px-2.5 border border-slate-200 rounded-xl text-xs bg-white text-slate-700"
                       >
-                        <option value="All">All Areas</option>
+                        <option value="All">{t('allAreas')}</option>
                         {ADDIS_AREAS.map(a => <option key={a} value={a}>{a}</option>)}
                       </select>
                       <select
@@ -726,10 +734,10 @@ export default function Home() {
                         className="h-9 px-2.5 border border-slate-200 rounded-xl text-xs bg-white text-slate-700"
                       >
                         <option value="distance">
-                          Sort: Nearest ({locationSource === 'gps' ? 'Your GPS' : locationSource === 'map' ? 'Pinned spot' : 'City center'})
+                          {t('sortNearest')} ({locationSource === 'gps' ? t('sourceGps') : locationSource === 'map' ? t('sourceMap') : t('sourceDefault')})
                         </option>
-                        <option value="price">Sort: Lowest Price</option>
-                        <option value="name">Sort: Pharmacy Name (A–Z)</option>
+                        <option value="price">{t('sortPrice')}</option>
+                        <option value="name">{t('sortName')}</option>
                       </select>
                     </div>
                   </div>
@@ -737,23 +745,23 @@ export default function Home() {
               ) : (
                 <div className="space-y-4">
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
-                    <MapPin size={12} /> Verified Pharmacy Network
+                    <MapPin size={12} /> {t('verifiedNetwork')}
                   </div>
                   <div>
                     <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-900 tracking-tight">
-                      Check medicine availability before you travel
+                      {t('heroTitle')}
                     </h1>
                     <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                      Search by brand or generic name to see verified pharmacies, reported stock levels, prices, and update times.
+                      {t('heroSubtitle')}
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
-                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Approved pharmacies</div>
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">{t('approvedPharmacies')}</div>
                       <div className="mt-1 text-2xl font-extrabold text-slate-900">{platformStats.approvedPharmacies}</div>
                     </div>
                     <div className="rounded-2xl bg-white border border-slate-200 p-3 shadow-sm">
-                      <div className="text-[11px] uppercase tracking-wide text-slate-500">Catalog medicines</div>
+                      <div className="text-[11px] uppercase tracking-wide text-slate-500">{t('catalogMedicines')}</div>
                       <div className="mt-1 text-2xl font-extrabold text-slate-900">{platformStats.medicinesCount}</div>
                     </div>
                   </div>
@@ -762,9 +770,7 @@ export default function Home() {
 
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-[11px] text-slate-600 flex items-start gap-2">
                 <Info size={14} className="text-slate-500 flex-shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  MedMap reports pharmacy stock availability only and does not provide medical advice, diagnosis, or drug substitutions.
-                </span>
+                <span>{t('disclaimer')}</span>
               </div>
             </div>
 
@@ -772,7 +778,7 @@ export default function Home() {
               {loadingResults ? (
                 <div className="py-16 flex flex-col items-center justify-center text-slate-500 gap-2">
                   <Loader2 size={24} className="animate-spin text-emerald-700" />
-                  <span className="text-sm font-medium">Checking verified pharmacy inventories...</span>
+                  <span className="text-sm font-medium">{t('checkingInventory')}</span>
                 </div>
               ) : searchError ? (
                 <div role="alert" className="p-5 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-sm text-center space-y-3">
@@ -787,8 +793,8 @@ export default function Home() {
                 filteredResults.length === 0 ? (
                   <div className="py-12 flex flex-col items-center justify-center text-center px-6">
                     <XCircle size={28} className="text-slate-400" />
-                    <p className="mt-3 font-semibold text-slate-900">No pharmacies match these filters</p>
-                    <p className="text-sm text-slate-500 mt-1">Try changing the availability filter or area selection.</p>
+                    <p className="mt-3 font-semibold text-slate-900">{t('noMatchFilters')}</p>
+                    <p className="text-sm text-slate-500 mt-1">{t('tryChangingFilters')}</p>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -816,7 +822,7 @@ export default function Home() {
                                 <h2 className="font-display font-bold text-base text-slate-900">{p.name}</h2>
                                 {p.verified && (
                                   <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                                    <CheckCircle size={11} aria-hidden="true" /> Verified
+                                    <CheckCircle size={11} aria-hidden="true" /> {t('verified')}
                                   </span>
                                 )}
                               </div>
@@ -828,7 +834,7 @@ export default function Home() {
 
                             <span className={clsx('inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border flex-shrink-0', sc.bg, sc.color, sc.border)}>
                               <StatusIcon size={12} aria-hidden="true" />
-                              {sc.label}
+                              {statusLabel[p.displayStatus]}
                             </span>
                           </div>
 
@@ -845,7 +851,7 @@ export default function Home() {
                                 return (
                                   <>
                                     <span className={open ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
-                                      {open ? 'Open now' : 'Closed'}
+                                      {open ? t('openNow') : t('closed')}
                                     </span>
                                     <span className="text-slate-500">({p.hours})</span>
                                   </>
@@ -857,22 +863,22 @@ export default function Home() {
                                 title={p.lastUpdated ? new Date(p.lastUpdated).toLocaleString() : undefined}
                               >
                                 {!p.lastUpdated
-                                  ? 'Not listed by this pharmacy yet'
+                                  ? t('notListedYet')
                                   : p.stale
-                                    ? `Last updated ${formatLastUpdated(p.lastUpdated)} — call to confirm`
+                                    ? `Last updated ${formatLastUpdated(p.lastUpdated)} — ${t('callToConfirm')}`
                                     : `Updated ${formatLastUpdated(p.lastUpdated)}`}
                               </span>
                             </div>
                             <div className="flex items-center justify-between pt-1">
                               <span>
-                                Price:{' '}
+                                {t('price')}:{' '}
                                 <strong className="text-slate-900">
-                                  {p.price !== null ? `ETB ${p.price}` : 'Not listed'}
+                                  {p.price !== null ? `ETB ${p.price}` : t('notListed')}
                                 </strong>
                               </span>
                               {p.quantity !== null && p.displayStatus !== 'unconfirmed' && (
                                 <span>
-                                  Reported qty: <strong className="text-slate-900">{p.quantity}</strong>
+                                  {t('reportedQty')}: <strong className="text-slate-900">{p.quantity}</strong>
                                 </span>
                               )}
                             </div>
@@ -886,7 +892,7 @@ export default function Home() {
                                 rel="noopener noreferrer"
                                 className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
                               >
-                                <Navigation size={12} aria-hidden="true" /> Directions
+                                <Navigation size={12} aria-hidden="true" /> {t('directions')}
                               </a>
                             )}
                             <a
@@ -905,7 +911,7 @@ export default function Home() {
                             }}
                             className="mt-2.5 text-[11px] font-medium text-slate-500 hover:text-red-700 inline-flex items-center gap-1"
                           >
-                            <Flag size={11} aria-hidden="true" /> Report inaccurate info
+                            <Flag size={11} aria-hidden="true" /> {t('reportInaccurate')}
                           </button>
                         </article>
                       )
@@ -917,7 +923,7 @@ export default function Home() {
                   {favorites.length > 0 && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                        <Star size={12} className="text-amber-500 fill-amber-500" /> Saved Favorites
+                        <Star size={12} className="text-amber-500 fill-amber-500" /> {t('savedFavorites')}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {favorites.map(m => (
@@ -938,10 +944,10 @@ export default function Home() {
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                          <History size={12} /> Recent Searches
+                          <History size={12} /> {t('recentSearches')}
                         </div>
                         <button type="button" onClick={clearHistory} className="text-[11px] font-semibold text-slate-500 hover:text-slate-800">
-                          Clear
+                          {t('clear')}
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -963,9 +969,9 @@ export default function Home() {
                     <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
                       <Search size={22} />
                     </div>
-                    <p className="mt-3 font-display font-bold text-slate-900 text-base">Quick medicine lookups</p>
+                    <p className="mt-3 font-display font-bold text-slate-900 text-base">{t('quickLookups')}</p>
                     <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                      Choose a common medicine below or type any brand or generic name above.
+                      {t('quickLookupsDesc')}
                     </p>
                     <div className="flex flex-wrap gap-2 justify-center mt-4">
                       {quickPicks.map(m => (
@@ -1010,9 +1016,9 @@ export default function Home() {
             {!selectedMed && !pickLocationMode && (
               <div className="absolute inset-0 pointer-events-none flex items-start justify-center p-6">
                 <div className="rounded-2xl border border-white/80 bg-white/90 backdrop-blur-xl shadow-lg px-4 py-3 text-center">
-                  <div className="text-[11px] uppercase tracking-widest text-slate-500">Addis Ababa</div>
+                  <div className="text-[11px] uppercase tracking-widest text-slate-500">{t('mapHintTitle')}</div>
                   <div className="mt-0.5 text-sm font-semibold text-slate-800">
-                    Search a medicine to view verified pharmacy locations
+                    {t('mapHintDesc')}
                   </div>
                 </div>
               </div>

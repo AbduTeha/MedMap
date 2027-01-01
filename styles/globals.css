@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=Noto+Sans+Ethiopic:wght@400;500;600;700;800&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -25,16 +25,168 @@
 }
 
 body {
-  font-family: 'DM Sans', sans-serif;
+  font-family: 'DM Sans', 'Noto Sans Ethiopic', sans-serif;
   color: var(--ink);
   background:
     radial-gradient(circle at top left, rgba(30, 173, 134, 0.12), transparent 28%),
     radial-gradient(circle at top right, rgba(14, 122, 95, 0.10), transparent 22%),
     linear-gradient(180deg, #f7fbfa 0%, #eef6f4 100%);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 .font-display {
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', sans-serif;
+}
+
+/* ============================================================
+   DARK MODE (toggled via html.dark class)
+   ============================================================ */
+html.dark {
+  color-scheme: dark;
+  --ink: #f1f5f9;
+  --surface: rgba(15, 23, 42, 0.92);
+}
+
+html.dark body {
+  color: #f1f5f9;
+  background:
+    radial-gradient(circle at top left, rgba(31, 173, 134, 0.12), transparent 32%),
+    linear-gradient(180deg, #0b1120 0%, #0f172a 100%);
+}
+
+html.dark header,
+html.dark aside,
+html.dark section[aria-label='Medicine search'] {
+  background-color: rgba(15, 23, 42, 0.94) !important;
+  border-color: #1e293b !important;
+  color: #f1f5f9;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/85,
+html.dark .bg-white\/80 {
+  background-color: #111c33 !important;
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/60 {
+  background-color: #162238 !important;
+}
+
+html.dark .bg-slate-100 {
+  background-color: #1e293b !important;
+}
+
+html.dark .border-slate-200,
+html.dark .border-slate-200\/80,
+html.dark .border-slate-300,
+html.dark .border-slate-100 {
+  border-color: #273449 !important;
+}
+
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+html.dark .text-slate-500,
+html.dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b !important;
+}
+
+html.dark .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+html.dark .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+html.dark .text-emerald-800,
+html.dark .text-emerald-900,
+html.dark .text-emerald-950,
+html.dark .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html.dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html.dark .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+html.dark .text-amber-800,
+html.dark .text-amber-900 {
+  color: #fcd34d !important;
+}
+
+html.dark .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+
+html.dark .border-red-200 {
+  border-color: rgba(239, 68, 68, 0.35) !important;
+}
+
+html.dark .text-red-800,
+html.dark .text-red-900,
+html.dark .text-red-700 {
+  color: #fca5a5 !important;
+}
+
+html.dark .bg-orange-50 {
+  background-color: rgba(249, 115, 22, 0.15) !important;
+}
+
+html.dark .text-orange-800 {
+  color: #fdba74 !important;
+}
+
+html.dark .leaflet-tile-pane {
+  filter: brightness(0.82) contrast(1.08) invert(0.92) hue-rotate(180deg);
+}
+
+html.dark .leaflet-popup-content-wrapper {
+  background: rgba(15, 23, 42, 0.96) !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .leaflet-popup-content h4 {
+  color: #f8fafc !important;
+}
+
+html.dark .leaflet-popup-content p,
+html.dark .leaflet-popup-content span {
+  color: #cbd5e1 !important;
+}
+
+html.dark .leaflet-control-zoom a {
+  background-color: #1e293b !important;
+  color: #f1f5f9 !important;
 }
 
 /* Leaflet popup */

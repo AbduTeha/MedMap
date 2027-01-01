@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: 'class',
   content: [
     './pages/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
@@ -16,8 +17,8 @@ module.exports = {
         },
       },
       fontFamily: {
-        sans: ['DM Sans', 'sans-serif'],
-        display: ['Plus Jakarta Sans', 'sans-serif'],
+        sans: ['DM Sans', 'Noto Sans Ethiopic', 'sans-serif'],
+        display: ['Plus Jakarta Sans', 'Noto Sans Ethiopic', 'sans-serif'],
       },
     },
   },
