@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Building2, Package, Users, CheckCircle, XCircle, Clock, Search, Pencil, Trash2,
   Plus, Eye, ShieldCheck, ShieldX, BarChart3, X, Save, Loader2, MapPin, RefreshCw,
-  ClipboardList, Boxes, ExternalLink, ShieldAlert, RotateCcw, Flag, KeyRound, type LucideIcon
+  ClipboardList, Boxes, ExternalLink, ShieldAlert, RotateCcw, Flag, KeyRound, Copy, Link2, type LucideIcon
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -74,6 +74,16 @@ export default function AdminDashboard() {
   const [inventoryRows, setInventoryRows] = useState<MonitorInventoryRow[]>([])
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([])
   const [reports, setReports] = useState<InventoryReport[]>([])
+  const [resetRequests, setResetRequests] = useState<Array<{
+    id: number
+    user_id: string | null
+    email: string
+    contact_info: string | null
+    status: 'pending' | 'approved' | 'used' | 'dismissed'
+    created_at: string
+  }>>([])
+  const [generatedLinks, setGeneratedLinks] = useState<Record<number, string>>({})
+  const [generatingLinkId, setGeneratingLinkId] = useState<number | null>(null)
 
   const [searchPharm, setSearchPharm] = useState('')
   const [filterPharmStatus, setFilterPharmStatus] = useState<'all' | PharmacyStatus>('all')
@@ -131,6 +141,7 @@ export default function AdminDashboard() {
       setInventoryRows(data.inventory || [])
       setAuditLogs(data.auditLogs || [])
       setReports(data.reports || [])
+      setResetRequests(data.resetRequests || [])
     } catch {
       setLoadError('Network error while loading administrator console.')
     } finally {
@@ -333,6 +344,49 @@ export default function AdminDashboard() {
     }
   }
 
+  const handleGenerateResetLink = async (requestId: number) => {
+    setGeneratingLinkId(requestId)
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/admin/reset-requests', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: requestId }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.resetLink) {
+        notifyError(data.error || 'Could not generate reset link.')
+        setGeneratingLinkId(null)
+        return
+      }
+      setGeneratedLinks(prev => ({ ...prev, [requestId]: data.resetLink }))
+      notifySuccess('One-time reset link generated! Copy and send it to the user.', { celebrate: true })
+      await loadOverview()
+    } catch {
+      notifyError('We could not connect. Check your internet connection and try again.')
+    } finally {
+      setGeneratingLinkId(null)
+    }
+  }
+
+  const handleDismissResetRequest = async (requestId: number) => {
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch(`/api/admin/reset-requests?id=${requestId}`, {
+        method: 'DELETE',
+        headers,
+      })
+      if (!res.ok) {
+        notifyError('Could not dismiss request.')
+        return
+      }
+      notifySuccess('Reset request dismissed.')
+      await loadOverview()
+    } catch {
+      notifyError('We could not connect. Check your internet connection and try again.')
+    }
+  }
+
   const handleResetUserPassword = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!resetTarget) return
@@ -509,7 +563,7 @@ export default function AdminDashboard() {
     { id: 'medicines', label: 'Medicines', icon: Package },
     { id: 'inventory', label: 'Inventory Monitor', icon: Boxes },
     { id: 'reports', label: 'Reports', icon: Flag, badge: reports.filter(r => r.status === 'open').length || undefined },
-    { id: 'users', label: 'Users', icon: Users },
+    { id: 'users', label: 'Users', icon: Users, badge: resetRequests.filter(r => r.status === 'pending').length || undefined },
     { id: 'audit', label: 'Audit Logs', icon: ClipboardList },
   ]
 
@@ -1032,7 +1086,75 @@ export default function AdminDashboard() {
 
           {/* USERS TAB */}
           {tab === 'users' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* Pending Password Reset Requests */}
+              {resetRequests.filter(r => r.status === 'pending' || generatedLinks[r.id]).length > 0 && (
+                <div className="bg-white border border-amber-200 rounded-2xl p-5 space-y-3 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <Link2 size={16} className="text-amber-700" />
+                    <h2 className="font-display font-bold text-sm text-slate-900">
+                      Password Reset Requests ({resetRequests.filter(r => r.status === 'pending').length} pending)
+                    </h2>
+                  </div>
+                  <div className="space-y-2.5">
+                    {resetRequests
+                      .filter(r => r.status === 'pending' || generatedLinks[r.id])
+                      .map(req => {
+                        const link = generatedLinks[req.id]
+                        return (
+                          <div key={req.id} className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 space-y-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="text-xs">
+                                <div className="font-semibold text-slate-900">{req.email}</div>
+                                <div className="text-slate-600 mt-0.5">
+                                  Contact: <strong>{req.contact_info || 'Not provided'}</strong> · {formatLastUpdated(req.created_at)}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  disabled={generatingLinkId === req.id}
+                                  onClick={() => handleGenerateResetLink(req.id)}
+                                  className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                                >
+                                  {generatingLinkId === req.id ? <Loader2 size={12} className="animate-spin" /> : <Link2 size={12} />}
+                                  {link ? 'Regenerate Link' : 'Generate Reset Link'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDismissResetRequest(req.id)}
+                                  className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            </div>
+                            {link && (
+                              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-slate-200">
+                                <input
+                                  readOnly
+                                  value={link}
+                                  aria-label="Generated one-time reset link"
+                                  className="flex-1 h-9 px-3 rounded-lg border border-emerald-300 bg-white text-xs font-mono text-slate-800"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(link)
+                                    notifySuccess('Reset link copied! Send it to the user via SMS, Telegram, or phone.')
+                                  }}
+                                  className="h-9 px-3 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1 hover:bg-emerald-100"
+                                >
+                                  <Copy size={13} /> Copy Link
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                  </div>
+                </div>
+              )}
               <div className="flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1 max-w-md">
                   <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />

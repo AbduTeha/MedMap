@@ -18,6 +18,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     { data: inventory, error: iErr },
     { data: auditLogs, error: aErr },
     { data: reports },
+    { data: resetRequests },
   ] = await Promise.all([
     ctx.admin.from('pharmacies').select('*').order('created_at', { ascending: false }),
     ctx.admin.from('pharmacy_licenses').select('*').order('created_at', { ascending: false }),
@@ -34,6 +35,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .select('*, pharmacy:pharmacies(id, name, area), medicine:medicines(id, name, generic)')
       .order('created_at', { ascending: false })
       .limit(100),
+    ctx.admin
+      .from('password_reset_requests')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100),
   ])
 
   if (pErr || lErr || mErr || prErr || iErr || aErr) {
@@ -48,5 +54,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     inventory: inventory || [],
     auditLogs: auditLogs || [],
     reports: reports || [],
+    resetRequests: resetRequests || [],
   })
 }
