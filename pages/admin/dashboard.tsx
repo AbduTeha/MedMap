@@ -233,14 +233,9 @@ export default function AdminDashboard() {
             : confirmState.type === 'reactivate'
               ? 'Pharmacy reactivated!'
               : confirmState.type === 'reject'
-                ? 'Application rejected with reason.'
+                ? 'Application rejected. The reason is now visible in the pharmacy portal.'
                 : 'Pharmacy suspended.'
-        if (data.emailSent) {
-          notifySuccess(`${baseMsg} Notification email sent.`, { celebrate: true })
-        } else {
-          notifySuccess(baseMsg, { celebrate: true })
-          if (data.emailNote) toast(data.emailNote, { duration: 6000 })
-        }
+        notifySuccess(baseMsg, { celebrate: true })
       } else if (confirmState.type === 'delete_pharm') {
         const res = await fetch(`/api/admin/pharmacies?id=${confirmState.pharmacy.id}`, {
           method: 'DELETE',

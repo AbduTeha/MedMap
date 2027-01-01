@@ -57,7 +57,7 @@ const STATUS_CONFIG: Record<
 
 export default function PharmacyDashboard() {
   const router = useRouter()
-  const { loading: authLoading, user, profile, pharmacy: authPharmacy, latestLicense, refreshAuth } = useAuth()
+  const { loading: authLoading, user, profile, pharmacy: authPharmacy, latestLicense, refreshAuth, signOut } = useAuth()
 
   const [pharmacy, setPharmacy] = useState<Pharmacy | null>(null)
   const [inventory, setInventory] = useState<InventoryWithMed[]>([])
@@ -121,6 +121,8 @@ export default function PharmacyDashboard() {
   })
   const [replacementFile, setReplacementFile] = useState<{ name: string; type: string; size: number; base64: string } | null>(null)
   const [resubmitting, setResubmitting] = useState(false)
+  const [showResubmitForm, setShowResubmitForm] = useState(false)
+  const [stoppedApplication, setStoppedApplication] = useState(false)
   const resubmitFileRef = useRef<HTMLInputElement>(null)
 
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -622,68 +624,134 @@ export default function PharmacyDashboard() {
                     <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-700 flex items-center justify-center flex-shrink-0">
                       <XCircle size={24} />
                     </div>
-                    <div>
+                    <div className="flex-1">
                       <span className="inline-block px-2.5 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-800 text-xs font-semibold mb-2">
                         Status: Rejected
                       </span>
                       <h1 className="font-display font-extrabold text-2xl text-slate-900">{pharmacy.name}</h1>
                       <p className="text-sm text-slate-600 mt-1">
-                        Your pharmacy application was not approved. Review the administrator explanation below and resubmit corrected information or a clearer license document.
+                        Your pharmacy application was not approved. Review the administrator&apos;s feedback below.
                       </p>
-                      <div role="alert" className="mt-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-900">
-                        <strong>Rejection explanation:</strong> {pharmacy.rejection_reason || 'No reason provided.'}
+                      <div role="alert" className="mt-3 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-900">
+                        <strong>Reason for rejection:</strong> {pharmacy.rejection_reason || 'No reason provided.'}
                       </div>
                     </div>
                   </div>
 
-                  <form onSubmit={handleResubmit} className="space-y-4 pt-4 border-t border-slate-100">
-                    <h2 className="font-display font-bold text-base text-slate-900">Update & Resubmit Application</h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label htmlFor="re-name" className="block text-xs font-semibold text-slate-700 mb-1">Pharmacy Name *</label>
-                        <input id="re-name" required value={resubmitForm.pharmacy_name} onChange={e => setResubmitForm(f => ({ ...f, pharmacy_name: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
-                      </div>
-                      <div>
-                        <label htmlFor="re-license" className="block text-xs font-semibold text-slate-700 mb-1">EFDA License Number *</label>
-                        <input id="re-license" required value={resubmitForm.license_number} onChange={e => setResubmitForm(f => ({ ...f, license_number: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm font-mono" />
-                      </div>
-                      <div>
-                        <label htmlFor="re-area" className="block text-xs font-semibold text-slate-700 mb-1">Area *</label>
-                        <select id="re-area" required value={resubmitForm.area} onChange={e => setResubmitForm(f => ({ ...f, area: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white">
-                          {ADDIS_AREAS.map(a => <option key={a} value={a}>{a}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label htmlFor="re-phone" className="block text-xs font-semibold text-slate-700 mb-1">Phone *</label>
-                        <input id="re-phone" required value={resubmitForm.phone} onChange={e => setResubmitForm(f => ({ ...f, phone: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
-                      </div>
+                  {!showResubmitForm ? (
+                    <div className="pt-4 border-t border-slate-100 space-y-4">
+                      {stoppedApplication ? (
+                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                          <p className="text-sm font-semibold text-slate-900">You chose not to continue with this application.</p>
+                          <p className="text-xs text-slate-600">
+                            Your application remains inactive and hidden from customer searches. You can sign out or come back anytime if you change your mind.
+                          </p>
+                          <div className="flex flex-wrap gap-3">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await signOut()
+                                router.push('/')
+                              }}
+                              className="h-10 px-5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-sm font-semibold"
+                            >
+                              Sign Out &amp; Return Home
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStoppedApplication(false)
+                                setShowResubmitForm(true)
+                              }}
+                              className="h-10 px-5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-sm font-semibold"
+                            >
+                              Update &amp; Resubmit Instead
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-sm font-semibold text-slate-900">
+                            Would you like to update your details and upload a new license to continue, or stop here?
+                          </p>
+                          <div className="flex flex-col sm:flex-row gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setShowResubmitForm(true)}
+                              className="flex-1 h-11 px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold"
+                            >
+                              Yes, Update &amp; Resubmit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setStoppedApplication(true)}
+                              className="flex-1 h-11 px-5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold"
+                            >
+                              No, Stop Here
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
-                    <div>
-                      <label htmlFor="re-address" className="block text-xs font-semibold text-slate-700 mb-1">Street Address *</label>
-                      <input id="re-address" required value={resubmitForm.address} onChange={e => setResubmitForm(f => ({ ...f, address: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
-                    </div>
-                    <div>
-                      <label htmlFor="re-file" className="block text-xs font-semibold text-slate-700 mb-1">Upload Replacement License (optional if previous file is valid)</label>
-                      <div className="flex items-center gap-3">
-                        <button type="button" onClick={() => resubmitFileRef.current?.click()} className="h-10 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2">
-                          <Upload size={14} /> {replacementFile ? replacementFile.name : 'Choose new file'}
+                  ) : (
+                    <form onSubmit={handleResubmit} className="space-y-4 pt-4 border-t border-slate-100">
+                      <div className="flex items-center justify-between">
+                        <h2 className="font-display font-bold text-base text-slate-900">Update &amp; Resubmit Application</h2>
+                        <button
+                          type="button"
+                          onClick={() => setShowResubmitForm(false)}
+                          className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                        >
+                          Cancel
                         </button>
-                        {latestLicense && (
-                          <button type="button" onClick={handlePreviewLicense} className="text-xs font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1">
-                            View previous <ExternalLink size={12} />
-                          </button>
-                        )}
-                        <input ref={resubmitFileRef} id="re-file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={handleReplacementFile} className="sr-only" />
                       </div>
-                    </div>
-                    <div>
-                      <label htmlFor="re-notes" className="block text-xs font-semibold text-slate-700 mb-1">Response / Notes for Administrator</label>
-                      <textarea id="re-notes" rows={2} value={resubmitForm.notes} onChange={e => setResubmitForm(f => ({ ...f, notes: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
-                    </div>
-                    <button type="submit" disabled={resubmitting} className="h-11 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50">
-                      {resubmitting ? <Loader2 size={15} className="animate-spin" /> : 'Resubmit for Approval'}
-                    </button>
-                  </form>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label htmlFor="re-name" className="block text-xs font-semibold text-slate-700 mb-1">Pharmacy Name *</label>
+                          <input id="re-name" required value={resubmitForm.pharmacy_name} onChange={e => setResubmitForm(f => ({ ...f, pharmacy_name: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+                        </div>
+                        <div>
+                          <label htmlFor="re-license" className="block text-xs font-semibold text-slate-700 mb-1">EFDA License Number *</label>
+                          <input id="re-license" required value={resubmitForm.license_number} onChange={e => setResubmitForm(f => ({ ...f, license_number: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm font-mono" />
+                        </div>
+                        <div>
+                          <label htmlFor="re-area" className="block text-xs font-semibold text-slate-700 mb-1">Area *</label>
+                          <select id="re-area" required value={resubmitForm.area} onChange={e => setResubmitForm(f => ({ ...f, area: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white">
+                            {ADDIS_AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="re-phone" className="block text-xs font-semibold text-slate-700 mb-1">Phone *</label>
+                          <input id="re-phone" required value={resubmitForm.phone} onChange={e => setResubmitForm(f => ({ ...f, phone: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+                        </div>
+                      </div>
+                      <div>
+                        <label htmlFor="re-address" className="block text-xs font-semibold text-slate-700 mb-1">Street Address *</label>
+                        <input id="re-address" required value={resubmitForm.address} onChange={e => setResubmitForm(f => ({ ...f, address: e.target.value }))} className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm" />
+                      </div>
+                      <div>
+                        <label htmlFor="re-file" className="block text-xs font-semibold text-slate-700 mb-1">Upload Replacement License (optional if previous file is valid)</label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button type="button" onClick={() => resubmitFileRef.current?.click()} className="h-10 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2">
+                            <Upload size={14} /> {replacementFile ? replacementFile.name : 'Choose new file'}
+                          </button>
+                          {latestLicense && (
+                            <button type="button" onClick={handlePreviewLicense} className="text-xs font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1">
+                              View previous <ExternalLink size={12} />
+                            </button>
+                          )}
+                          <input ref={resubmitFileRef} id="re-file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={handleReplacementFile} className="sr-only" />
+                        </div>
+                      </div>
+                      <div>
+                        <label htmlFor="re-notes" className="block text-xs font-semibold text-slate-700 mb-1">Message / Explanation for Administrator</label>
+                        <textarea id="re-notes" rows={3} value={resubmitForm.notes} onChange={e => setResubmitForm(f => ({ ...f, notes: e.target.value }))} placeholder="Describe what you updated..." className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+                      </div>
+                      <button type="submit" disabled={resubmitting} className="h-11 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50">
+                        {resubmitting ? <Loader2 size={15} className="animate-spin" /> : 'Resubmit for Approval'}
+                      </button>
+                    </form>
+                  )}
                 </div>
               )}
             </div>

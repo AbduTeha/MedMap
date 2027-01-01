@@ -1,6 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { requireRole } from '../../../lib/supabaseAdmin'
-import { sendPharmacyStatusEmail } from '../../../lib/email'
 
 async function logAdminAction(
   admin: any,
@@ -139,14 +138,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         { name: existing.name }
       )
 
-      const emailResult = await sendPharmacyStatusEmail({
-        to: existing.owner_email,
-        pharmacyName: existing.name,
-        ownerName: existing.owner_name,
-        status: action === 'reactivate' ? 'reactivated' : 'approved',
-      })
-
-      return res.status(200).json({ pharmacy: data, emailSent: emailResult.sent, emailNote: emailResult.note })
+      return res.status(200).json({ pharmacy: data })
     }
 
     if (action === 'reject') {
@@ -187,15 +179,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         reason,
       })
 
-      const emailResult = await sendPharmacyStatusEmail({
-        to: existing.owner_email,
-        pharmacyName: existing.name,
-        ownerName: existing.owner_name,
-        status: 'rejected',
-        reason,
-      })
-
-      return res.status(200).json({ pharmacy: data, emailSent: emailResult.sent, emailNote: emailResult.note })
+      return res.status(200).json({ pharmacy: data })
     }
 
     if (action === 'suspend') {
@@ -219,15 +203,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         reason: reason || null,
       })
 
-      const emailResult = await sendPharmacyStatusEmail({
-        to: existing.owner_email,
-        pharmacyName: existing.name,
-        ownerName: existing.owner_name,
-        status: 'suspended',
-        reason: reason || undefined,
-      })
-
-      return res.status(200).json({ pharmacy: data, emailSent: emailResult.sent, emailNote: emailResult.note })
+      return res.status(200).json({ pharmacy: data })
     }
 
     if (action === 'edit') {
