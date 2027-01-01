@@ -7,11 +7,13 @@ import toast from 'react-hot-toast'
 import Navbar from '../../components/Navbar'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { friendlyAuthError } from '../../lib/data'
-import { notifySuccess } from '../../lib/notify'
+import { notifySuccess, notifyError } from '../../lib/notify'
+import { useAuth } from '../../lib/authContext'
 import { useUnsavedChanges } from '../../lib/useUnsavedChanges'
 
 export default function CustomerRegister() {
   const router = useRouter()
+  const { refreshAuth } = useAuth()
   const [form, setForm] = useState({
     full_name: '',
     email: '',
@@ -57,31 +59,51 @@ export default function CustomerRegister() {
     }
 
     setLoading(true)
-    const { data, error: signUpError } = await supabase.auth.signUp({
-      email,
-      password: form.password,
-      options: {
-        data: {
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           full_name: fullName,
+          email,
           phone,
-        },
-      },
-    })
-    setLoading(false)
+          password: form.password,
+        }),
+      })
+      const data = await res.json()
 
-    if (signUpError) {
-      setError(friendlyAuthError(signUpError.message))
-      return
+      if (!res.ok) {
+        const msg = data.error || 'Unable to create your account. Please try again.'
+        setError(msg)
+        notifyError(msg)
+        setLoading(false)
+        return
+      }
+
+      // Sign in immediately without needing email verification
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email,
+        password: form.password,
+      })
+
+      if (signInError) {
+        setNeedsConfirmation(false)
+        setLoading(false)
+        notifySuccess('Account created! Please sign in with your email and password.')
+        router.push('/auth/login')
+        return
+      }
+
+      await refreshAuth()
+      setLoading(false)
+      notifySuccess('Account created! Welcome to MedMap.', { celebrate: true })
+      router.push('/')
+    } catch {
+      const msg = 'We could not connect. Check your internet connection and try again.'
+      setError(msg)
+      notifyError(msg)
+      setLoading(false)
     }
-
-    if (!data.session) {
-      setNeedsConfirmation(true)
-      notifySuccess('Account created! Check your email to verify.')
-      return
-    }
-
-    notifySuccess('Account created! Welcome to MedMap.', { celebrate: true })
-    router.push('/')
   }
 
   return (

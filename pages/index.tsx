@@ -547,7 +547,7 @@ export default function Home() {
           <aside
             aria-label="Search results"
             className={clsx(
-              'min-h-0 xl:h-full xl:overflow-hidden flex-col bg-white/85 backdrop-blur-xl border-r border-slate-200',
+              'min-h-0 xl:h-full xl:overflow-y-auto flex-col bg-white/85 backdrop-blur-xl border-r border-slate-200',
               mobileView === 'map' ? 'hidden xl:flex' : 'flex'
             )}
           >
@@ -685,7 +685,7 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-4" aria-live="polite">
+            <div className="p-4 pb-8" aria-live="polite">
               {loadingResults ? (
                 <div className="py-16 flex flex-col items-center justify-center text-slate-500 gap-2">
                   <Loader2 size={24} className="animate-spin text-emerald-700" />

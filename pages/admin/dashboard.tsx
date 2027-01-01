@@ -12,6 +12,7 @@ import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import Navbar from '../../components/Navbar'
 import ConfirmDialog from '../../components/ConfirmDialog'
+import Pagination from '../../components/Pagination'
 import { useAuth } from '../../lib/authContext'
 import { getAuthHeaders } from '../../lib/supabase'
 import {
@@ -80,6 +81,14 @@ export default function AdminDashboard() {
   const [searchInv, setSearchInv] = useState('')
   const [searchUser, setSearchUser] = useState('')
   const [filterRole, setFilterRole] = useState<'all' | UserRole>('all')
+
+  const PAGE_SIZE = 10
+  const [pagePharm, setPagePharm] = useState(1)
+  const [pageMed, setPageMed] = useState(1)
+  const [pageInv, setPageInv] = useState(1)
+  const [pageReports, setPageReports] = useState(1)
+  const [pageUsers, setPageUsers] = useState(1)
+  const [pageAudit, setPageAudit] = useState(1)
 
   const [confirmState, setConfirmState] = useState<ConfirmActionState>(null)
   const [confirmLoading, setConfirmLoading] = useState(false)
@@ -414,6 +423,13 @@ export default function AdminDashboard() {
       )
   }, [profiles, filterRole, searchUser])
 
+  const paginatedPharmacies = filteredPharmacies.slice((pagePharm - 1) * PAGE_SIZE, pagePharm * PAGE_SIZE)
+  const paginatedMedicines = filteredMedicines.slice((pageMed - 1) * PAGE_SIZE, pageMed * PAGE_SIZE)
+  const paginatedInventory = filteredInventory.slice((pageInv - 1) * PAGE_SIZE, pageInv * PAGE_SIZE)
+  const paginatedReports = reports.slice((pageReports - 1) * PAGE_SIZE, pageReports * PAGE_SIZE)
+  const paginatedUsers = filteredUsers.slice((pageUsers - 1) * PAGE_SIZE, pageUsers * PAGE_SIZE)
+  const paginatedAuditLogs = auditLogs.slice((pageAudit - 1) * PAGE_SIZE, pageAudit * PAGE_SIZE)
+
   const statusBadge = (status: PharmacyStatus) => {
     const map: Record<PharmacyStatus, string> = {
       approved: 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -674,7 +690,7 @@ export default function AdminDashboard() {
                   <input
                     aria-label="Search pharmacies"
                     value={searchPharm}
-                    onChange={e => setSearchPharm(e.target.value)}
+                    onChange={e => { setSearchPharm(e.target.value); setPagePharm(1) }}
                     placeholder="Search by pharmacy name, area, owner, or license..."
                     className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
                   />
@@ -682,7 +698,7 @@ export default function AdminDashboard() {
                 <select
                   aria-label="Filter pharmacies by status"
                   value={filterPharmStatus}
-                  onChange={e => setFilterPharmStatus(e.target.value as 'all' | PharmacyStatus)}
+                  onChange={e => { setFilterPharmStatus(e.target.value as 'all' | PharmacyStatus); setPagePharm(1) }}
                   className="h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
                 >
                   <option value="all">All Statuses</option>
@@ -705,7 +721,7 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredPharmacies.map(p => (
+                    {paginatedPharmacies.map(p => (
                       <tr key={p.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/60">
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900">{p.name}</div>
@@ -768,10 +784,11 @@ export default function AdminDashboard() {
                     ))}
                   </tbody>
                 </table>
+                <Pagination currentPage={pagePharm} totalItems={filteredPharmacies.length} pageSize={PAGE_SIZE} onPageChange={setPagePharm} />
               </div>
 
               <div className="md:hidden space-y-3">
-                {filteredPharmacies.map(p => (
+                {paginatedPharmacies.map(p => (
                   <div key={p.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -817,7 +834,7 @@ export default function AdminDashboard() {
                   <input
                     aria-label="Search medicine catalog"
                     value={searchMed}
-                    onChange={e => setSearchMed(e.target.value)}
+                    onChange={e => { setSearchMed(e.target.value); setPageMed(1) }}
                     placeholder="Search medicine catalog..."
                     className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
                   />
@@ -849,7 +866,7 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredMedicines.map(m => (
+                    {paginatedMedicines.map(m => (
                       <tr key={m.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-semibold text-slate-900">
                           {m.name}
@@ -877,6 +894,7 @@ export default function AdminDashboard() {
                     ))}
                   </tbody>
                 </table>
+                <Pagination currentPage={pageMed} totalItems={filteredMedicines.length} pageSize={PAGE_SIZE} onPageChange={setPageMed} />
               </div>
             </div>
           )}
@@ -889,7 +907,7 @@ export default function AdminDashboard() {
                 <input
                   aria-label="Filter monitored inventory"
                   value={searchInv}
-                  onChange={e => setSearchInv(e.target.value)}
+                  onChange={e => { setSearchInv(e.target.value); setPageInv(1) }}
                   placeholder="Filter by pharmacy or medicine..."
                   className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
                 />
@@ -907,7 +925,7 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredInventory.map(row => (
+                    {paginatedInventory.map(row => (
                       <tr key={row.id} className="border-b border-slate-100 last:border-0">
                         <td className="px-4 py-3 font-medium text-slate-900">{row.pharmacy?.name || `#${row.pharmacy_id}`}</td>
                         <td className="px-4 py-3 text-slate-700">{row.medicine?.name || `#${row.medicine_id}`}</td>
@@ -919,6 +937,7 @@ export default function AdminDashboard() {
                     ))}
                   </tbody>
                 </table>
+                <Pagination currentPage={pageInv} totalItems={filteredInventory.length} pageSize={PAGE_SIZE} onPageChange={setPageInv} />
               </div>
             </div>
           )}
@@ -934,7 +953,8 @@ export default function AdminDashboard() {
                   No customer reports submitted yet.
                 </div>
               ) : (
-                reports.map(r => (
+                <>
+                {paginatedReports.map(r => (
                   <div key={r.id} className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -970,7 +990,11 @@ export default function AdminDashboard() {
                       </div>
                     )}
                   </div>
-                ))
+                ))}
+                <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                  <Pagination currentPage={pageReports} totalItems={reports.length} pageSize={PAGE_SIZE} onPageChange={setPageReports} />
+                </div>
+                </>
               )}
             </div>
           )}
@@ -984,7 +1008,7 @@ export default function AdminDashboard() {
                   <input
                     aria-label="Search users"
                     value={searchUser}
-                    onChange={e => setSearchUser(e.target.value)}
+                    onChange={e => { setSearchUser(e.target.value); setPageUsers(1) }}
                     placeholder="Search users by name, email, or phone..."
                     className="w-full h-10 pl-10 pr-4 border border-slate-300 rounded-xl text-sm bg-white"
                   />
@@ -992,7 +1016,7 @@ export default function AdminDashboard() {
                 <select
                   aria-label="Filter by role"
                   value={filterRole}
-                  onChange={e => setFilterRole(e.target.value as 'all' | UserRole)}
+                  onChange={e => { setFilterRole(e.target.value as 'all' | UserRole); setPageUsers(1) }}
                   className="h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white"
                 >
                   <option value="all">All Roles</option>
@@ -1012,7 +1036,7 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredUsers.map(u => (
+                    {paginatedUsers.map(u => (
                       <tr key={u.id} className="border-b border-slate-100 last:border-0">
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900">{u.full_name || 'Unnamed User'}</div>
@@ -1037,6 +1061,7 @@ export default function AdminDashboard() {
                     ))}
                   </tbody>
                 </table>
+                <Pagination currentPage={pageUsers} totalItems={filteredUsers.length} pageSize={PAGE_SIZE} onPageChange={setPageUsers} />
               </div>
             </div>
           )}
@@ -1055,7 +1080,7 @@ export default function AdminDashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {auditLogs.map(log => (
+                  {paginatedAuditLogs.map(log => (
                     <tr key={log.id} className="border-b border-slate-100 last:border-0">
                       <td className="px-4 py-3 font-semibold text-slate-900 capitalize">{log.action.replace(/_/g, ' ')}</td>
                       <td className="px-4 py-3 text-xs text-slate-600">{log.admin_email || log.admin_id || 'System'}</td>
@@ -1069,6 +1094,7 @@ export default function AdminDashboard() {
                   )}
                 </tbody>
               </table>
+              <Pagination currentPage={pageAudit} totalItems={auditLogs.length} pageSize={PAGE_SIZE} onPageChange={setPageAudit} />
             </div>
           )}
         </main>

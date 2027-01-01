@@ -12,7 +12,7 @@ import { ADDIS_AREAS, AREA_COORDINATES } from '../../lib/data'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../lib/authContext'
 import { useUnsavedChanges } from '../../lib/useUnsavedChanges'
-import { notifySuccess } from '../../lib/notify'
+import { notifySuccess, notifyError } from '../../lib/notify'
 
 const LocationPicker = dynamic(() => import('../../components/LocationPicker'), {
   ssr: false,
@@ -33,6 +33,10 @@ interface SelectedFile {
 export default function PharmacyRegister() {
   const { refreshAuth } = useAuth()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const showError = (msg: string) => {
+    setError(msg)
+    notifyError(msg)
+  }
 
   const [loading, setLoading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
@@ -78,12 +82,12 @@ export default function PharmacyRegister() {
     if (!file) return
 
     if (!ALLOWED_TYPES.includes(file.type)) {
-      setError('Invalid file format. Please upload a JPG, PNG, WebP image, or PDF document.')
+      showError('Invalid file format. Please upload a JPG, PNG, WebP image, or PDF document.')
       e.target.value = ''
       return
     }
     if (file.size > MAX_SIZE_BYTES) {
-      setError('File size exceeds the 5 MB limit. Please upload a smaller file.')
+      showError('File size exceeds the 5 MB limit. Please upload a smaller file.')
       e.target.value = ''
       return
     }
@@ -160,27 +164,27 @@ export default function PharmacyRegister() {
     setError('')
 
     if (!form.pharmacy_name.trim() || !form.owner_name.trim() || !form.owner_email.trim() || !form.phone.trim() || !form.area || !form.address.trim() || !form.license_number.trim()) {
-      setError('Please fill in all required fields marked with *.')
+      showError('Please fill in all required fields marked with *.')
       return
     }
 
     if (!/^EFDA/i.test(form.license_number.trim())) {
-      setError('License number must start with EFDA (e.g. EFDA-PH-2024-0042).')
+      showError('License number must start with EFDA (e.g. EFDA-PH-2024-0042).')
       return
     }
 
     if (form.password.length < 8) {
-      setError('Password must be at least 8 characters long.')
+      showError('Password must be at least 8 characters long.')
       return
     }
 
     if (form.password !== form.confirm_password) {
-      setError('Passwords do not match.')
+      showError('Passwords do not match.')
       return
     }
 
     if (!selectedFile) {
-      setError('Please upload your official EFDA pharmacy license document (JPG, PNG, WebP, or PDF).')
+      showError('Please upload your official EFDA pharmacy license document (JPG, PNG, WebP, or PDF).')
       return
     }
 
@@ -217,7 +221,7 @@ export default function PharmacyRegister() {
       const data = await res.json()
 
       if (!res.ok) {
-        setError(data.error || 'Registration failed. Please verify your details and try again.')
+        showError(data.error || 'Registration failed. Please verify your details and try again.')
         setLoading(false)
         setUploadProgress(100)
         return
@@ -235,10 +239,11 @@ export default function PharmacyRegister() {
       setUploadProgress(100)
       setLoading(false)
       setSubmitted(true)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
       notifySuccess('Application submitted for verification!', { celebrate: true })
     } catch {
       setLoading(false)
-      setError('Network error while submitting your registration. Please check your connection and try again.')
+      showError('We could not connect. Check your internet connection and try again.')
     }
   }
 
@@ -701,6 +706,13 @@ export default function PharmacyRegister() {
                     By submitting, you confirm that all submitted details and your EFDA license document are genuine.
                     Pending or rejected pharmacies cannot publish inventory to customers until approved by an administrator.
                   </div>
+
+                  {error && (
+                    <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start gap-2.5">
+                      <AlertCircle size={17} className="flex-shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{error}</span>
+                    </div>
+                  )}
 
                   <button
                     type="submit"
