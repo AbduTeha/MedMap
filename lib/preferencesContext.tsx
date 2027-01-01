@@ -82,6 +82,7 @@ const TRANSLATIONS = {
     helpStatusesTitle: 'Understanding stock statuses',
     helpReportTitle: 'Reporting inaccurate information',
     helpPharmacyTitle: 'For Pharmacies',
+    helpRxTitle: 'What does "Rx" mean?',
     helpSafetyTitle: 'Medical Information Notice',
   },
   am: {
@@ -162,6 +163,7 @@ const TRANSLATIONS = {
     helpStatusesTitle: 'የክምችት ሁኔታዎችን መረዳት',
     helpReportTitle: 'የተሳሳተ መረጃ ሪፖርት ማድረግ',
     helpPharmacyTitle: 'ለፋርማሲዎች',
+    helpRxTitle: '"Rx" ማለት ምን ማለት ነው?',
     helpSafetyTitle: 'የህክምና መረጃ ማሳሰቢያ',
   },
 } as const

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Building2, Package, Users, CheckCircle, XCircle, Clock, Search, Pencil, Trash2,
   Plus, Eye, ShieldCheck, ShieldX, BarChart3, X, Save, Loader2, MapPin, RefreshCw,
-  ClipboardList, Boxes, ExternalLink, ShieldAlert, RotateCcw, Flag, type LucideIcon
+  ClipboardList, Boxes, ExternalLink, ShieldAlert, RotateCcw, Flag, KeyRound, type LucideIcon
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -107,6 +107,10 @@ export default function AdminDashboard() {
 
   const [medModal, setMedModal] = useState<{ mode: 'add' | 'edit'; data: Partial<Medicine> } | null>(null)
   const [savingMed, setSavingMed] = useState(false)
+
+  const [resetTarget, setResetTarget] = useState<Profile | null>(null)
+  const [tempPassword, setTempPassword] = useState('')
+  const [resettingPass, setResettingPass] = useState(false)
 
   const loadOverview = useCallback(async () => {
     setLoadingData(true)
@@ -326,6 +330,38 @@ export default function AdminDashboard() {
       toast.error('Network error while saving medicine.')
     } finally {
       setSavingMed(false)
+    }
+  }
+
+  const handleResetUserPassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!resetTarget) return
+    if (tempPassword.length < 8) {
+      notifyError('Temporary password must be at least 8 characters long.')
+      return
+    }
+    setResettingPass(true)
+    try {
+      const headers = { ...(await getAuthHeaders()), 'Content-Type': 'application/json' }
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: resetTarget.id, new_password: tempPassword }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        notifyError(data.error || 'Could not reset password.')
+        setResettingPass(false)
+        return
+      }
+      setResetTarget(null)
+      setTempPassword('')
+      notifySuccess(data.message || 'Temporary password set!', { celebrate: true })
+      await loadOverview()
+    } catch {
+      notifyError('We could not connect. Check your internet connection and try again.')
+    } finally {
+      setResettingPass(false)
     }
   }
 
@@ -1028,6 +1064,7 @@ export default function AdminDashboard() {
                       <th className="px-4 py-3">Phone</th>
                       <th className="px-4 py-3">Role</th>
                       <th className="px-4 py-3">Joined</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1052,6 +1089,18 @@ export default function AdminDashboard() {
                           </select>
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-500">{new Date(u.created_at).toLocaleDateString()}</td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetTarget(u)
+                              setTempPassword('')
+                            }}
+                            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1"
+                          >
+                            <KeyRound size={12} aria-hidden="true" /> Reset Password
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1274,6 +1323,54 @@ export default function AdminDashboard() {
               <button type="button" onClick={() => setMedModal(null)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700">Cancel</button>
               <button type="submit" disabled={savingMed} className="flex-1 h-10 bg-emerald-700 text-white rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-1.5">
                 {savingMed ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save Medicine
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ADMIN RESET USER PASSWORD MODAL */}
+      {resetTarget && (
+        <div
+          className="fixed inset-0 z-[3000] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-user-pw-title"
+          onClick={() => !resettingPass && setResetTarget(null)}
+        >
+          <form onSubmit={handleResetUserPassword} className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 id="reset-user-pw-title" className="font-display font-bold text-lg text-slate-900">
+                Reset User Password
+              </h2>
+              <button type="button" onClick={() => setResetTarget(null)} aria-label="Close" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100">
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Set a temporary password for <strong>{resetTarget.full_name || resetTarget.email}</strong> ({resetTarget.email}). Share it securely so they can sign in and change it in <strong>My Profile</strong>.
+            </p>
+            <div>
+              <label htmlFor="admin-temp-pw" className="block text-xs font-semibold text-slate-700 mb-1">
+                Temporary Password (min 8 characters) *
+              </label>
+              <input
+                id="admin-temp-pw"
+                type="text"
+                required
+                minLength={8}
+                placeholder="Enter a temporary password"
+                value={tempPassword}
+                onChange={e => setTempPassword(e.target.value)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm font-mono"
+              />
+            </div>
+            <div className="flex gap-3 pt-1">
+              <button type="button" onClick={() => setResetTarget(null)} className="flex-1 h-10 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button type="submit" disabled={resettingPass} className="flex-1 h-10 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50">
+                {resettingPass && <Loader2 size={14} className="animate-spin" />} Set Password
               </button>
             </div>
           </form>

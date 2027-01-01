@@ -1,11 +1,12 @@
 import Head from 'next/head'
 import Link from 'next/link'
-import { Search, CheckCircle, AlertCircle, XCircle, HelpCircle, Flag, Building2, ShieldCheck } from 'lucide-react'
+import { Search, CheckCircle, AlertCircle, XCircle, HelpCircle, Flag, Building2, ShieldCheck, FileText } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import { usePreferences } from '../lib/preferencesContext'
 
 export default function HelpPage() {
-  const { t } = usePreferences()
+  const { t, lang } = usePreferences()
+  const isAm = lang === 'am'
   return (
     <>
       <Head>
@@ -52,6 +53,26 @@ export default function HelpPage() {
                 <p className="text-xs text-slate-700">No recent inventory report (or last updated over 7 days ago). Call to confirm.</p>
               </div>
             </div>
+          </section>
+
+          <section aria-labelledby="faq-rx" className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-sm">
+            <h2 id="faq-rx" className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+              <FileText size={18} className="text-orange-700" aria-hidden="true" />
+              {t('helpRxTitle')}
+            </h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              {isAm ? (
+                <>
+                  <span className="inline-block px-2 py-0.5 mr-1 rounded-full bg-orange-50 text-orange-800 border border-orange-200 text-xs font-semibold">በሐኪም ትዕዛዝ (Rx)</span>
+                  ማለት ይህንን መድኃኒት ከፋርማሲ ለመግዛት <strong>የሐኪም ማዘዣ (prescription)</strong> ያስፈልጋል ማለት ነው። <strong>Rx</strong> የሌለባቸው መድኃኒቶች ያለ ሐኪም ማዘዣ (over-the-counter) ሊገዙ ይችላሉ።
+                </>
+              ) : (
+                <>
+                  <span className="inline-block px-2 py-0.5 mr-1.5 rounded-full bg-orange-50 text-orange-800 border border-orange-200 text-xs font-semibold">Rx Required</span>
+                  means the medicine needs a <strong>doctor&apos;s prescription</strong> before a pharmacy can sell it to you. Medicines without an <strong>Rx</strong> label are generally available over the counter — if you are unsure, ask a pharmacist.
+                </>
+              )}
+            </p>
           </section>
 
           <section aria-labelledby="faq-report" className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-sm">
